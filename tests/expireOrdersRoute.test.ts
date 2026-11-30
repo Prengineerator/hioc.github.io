@@ -13,7 +13,10 @@ const state: {
   captured: string[];
   shopThrows: boolean;
   shopCalls: string[];
-} = { stale: [], paymentsByOrder: {}, attemptsByGatewayOrder: {}, cancelled: [], captured: [], shopThrows: false, shopCalls: [] };
+  order: string[];
+  closeThrows: boolean;
+  closeCalls: number;
+} = { stale: [], paymentsByOrder: {}, attemptsByGatewayOrder: {}, cancelled: [], captured: [], shopThrows: false, shopCalls: [], order: [], closeThrows: false, closeCalls: 0 };
 
 vi.mock('@/lib/supabase-server', () => ({
   createAdminSupabaseClient: () => ({
@@ -63,12 +66,23 @@ vi.mock('@/lib/realtime/broadcast', () => ({ broadcastOrderEvent: () => Promise.
 vi.mock('@/lib/shop/lifecycle', () => ({
   expireStaleShopOrders: () => {
     state.shopCalls.push('expire');
+    state.order.push('expire');
     if (state.shopThrows) return Promise.reject(new Error('shop down'));
     return Promise.resolve({ expired: 2, recovered: 1 });
   },
   sweepDeliveredShopOrders: () => {
     state.shopCalls.push('sweep');
+    state.order.push('sweep');
     return Promise.resolve({ checked: 4, delivered: 3 });
+  },
+}));
+
+vi.mock('@/lib/orders/overnightClose', () => ({
+  closePaidOrdersLeftOpen: () => {
+    state.closeCalls++;
+    state.order.push('close');
+    if (state.closeThrows) return Promise.reject(new Error('close down'));
+    return Promise.resolve({ checked: 5, completed: 3, stoppedEarly: false });
   },
 }));
 
@@ -102,6 +116,9 @@ beforeEach(() => {
   state.captured = [];
   state.shopThrows = false;
   state.shopCalls = [];
+  state.order = [];
+  state.closeThrows = false;
+  state.closeCalls = 0;
 });
 
 describe('GET /api/cron/expire-orders', () => {
@@ -147,6 +164,7 @@ describe('shop pass', () => {
       recovered: 0,
       shop: { expired: 2, recovered: 1 },
       shop_delivery: { checked: 4, delivered: 3 },
+      auto_completed: 3,
     });
     expect(state.shopCalls).toEqual(['expire', 'sweep']);
   });
@@ -160,6 +178,30 @@ describe('shop pass', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ expired: 1, recovered: 0, shop: { expired: 0, recovered: 0 } });
     expect(state.cancelled).toEqual(['order-1']);
+  });
+});
+
+describe('overnight close pass', () => {
+  it('a throwing sweep does not fail the run, the expiry or the shop passes', async () => {
+    state.closeThrows = true;
+    state.attemptsByGatewayOrder.rzp_order_1 = [{ id: 'pay_failed', status: 'failed', amount: 25000 }];
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await run();
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ expired: 1, auto_completed: 0, shop: { expired: 2, recovered: 1 } });
+    expect(state.cancelled).toEqual(['order-1']);
+    expect(state.shopCalls).toEqual(['expire', 'sweep']);
+  });
+
+  it('runs last, after both shop passes', async () => {
+    await run();
+    expect(state.order).toEqual(['expire', 'sweep', 'close']);
+  });
+
+  it('is not run for an unauthorised caller', async () => {
+    await runPost('Bearer wrong');
+    expect(state.closeCalls).toBe(0);
   });
 });
 
