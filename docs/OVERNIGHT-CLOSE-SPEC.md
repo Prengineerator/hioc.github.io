@@ -35,7 +35,7 @@ Nothing to switch on, no database file to run and no setting to change.
 | OC-5 | **What a close does.** Marks the order Completed (version-guarded, so it never overwrites a change staff made at the same moment); writes the status event as `system` with the reason `Closed automatically: paid order left open overnight`; credits Beanies; deducts stock; tells any open order-status page. |
 | OC-6 | **What a close does not do.** No WhatsApp or email of any kind: no "ready" message, no bill, no feedback request, no Beanies update. These would arrive hours late, some of them at midnight. |
 | OC-7 | **Safe to repeat.** A second run finds nothing to do. Beanies and stock are each taken once per order, as they already are for a normal Complete. |
-| OC-8 | **Never in the way.** A failure on one order is logged and the run moves to the next. A failure of this whole step never stops the abandoned-payment expiry or the shop steps that share the run. |
+| OC-8 | **Never in the way.** A failure on one order is logged and the run moves to the next. This step runs **last**, after the abandoned-payment expiry and the shop steps that share the run, so it can neither stop them nor use up their time. Each run closes at most **25 orders** and starts no new one after **8 seconds**; anything left waits for the next run. |
 
 ## What is left alone, and why
 
@@ -46,6 +46,8 @@ Nothing to switch on, no database file to run and no setting to change.
   never accepted may never have been made. Closing it would hide a customer
   who paid and got nothing. It stays open for a person to serve or refund.
 - **Paid bills with a balance still to collect.** Same reason as unpaid orders.
+- **Partly refunded orders.** Staff cannot complete these with a plain tap
+  either; the automatic close follows the same rule.
 
 ## What staff see
 
