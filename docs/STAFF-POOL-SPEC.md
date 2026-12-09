@@ -12,8 +12,13 @@ which this feature sits next to on the Payroll page.
 - Each time that person's month is **finalized**, the amount is added to **their
   own pool balance**.
 - A staff member can **ask to withdraw** from their balance on the staff app
-  (**/staff/pool**). The owner **approves or declines** it on the Payroll page. An
-  approved amount is **paid with that month's salary** as its own line.
+  (**/staff/pool**), **only for an emergency** and within limits:
+  - at most **half their pool balance**, and never more than **half their monthly
+    salary**, whichever is lower;
+  - at most **once every 6 months**;
+  - only after **6 months** of working at the café.
+- The owner **approves or declines** it on the Payroll page. An approved amount is
+  **paid with that month's salary** as its own line.
 - When someone leaves, the owner ticks **Full & final** when finalizing their last
   month. Their **whole remaining balance is paid out** in that payslip and the pool
   closes.
@@ -27,6 +32,7 @@ which this feature sits next to on the Payroll page.
 | Whose money goes in | The café adds it **on top of salary**. Nothing is held back from pay. |
 | Pool per person or shared | **Per person.** Each staffer has their own balance. |
 | Withdrawals | **Staff ask on the staff app, the owner approves**, and the amount is paid with that month's salary. |
+| When a withdrawal is allowed | **Emergencies only.** At most **50% of the balance and at most 50% of monthly salary** (the lower of the two), **once every 6 months**, and only after **6 months** of service. |
 
 Product owner defaults (say if any should change):
 
@@ -37,13 +43,16 @@ Product owner defaults (say if any should change):
 | Starting balances | The owner can add a **one-off amount** with a note, for example a starting balance or a bonus put into the pool. |
 | Who sees what | Staff see **only their own** balance, history and requests. Managers see nothing of others'. Only the **owner** sets amounts, approves and pays out. |
 | Messages | None in this version. The owner sees waiting requests on the Payroll page. |
+| What counts as an emergency | Staff pick one of: **Medical or hospital**, **Death or serious illness in the family**, **Accident, fire or flood**, **Other emergency**, and must explain in a sentence or two. The owner decides whether it is a real emergency. |
+| Can the owner go past the limits | **No.** The limits apply to the owner's approval too. For something bigger, the owner can give a salary advance as today. |
 
 ## What the owner sees
 
 **At the top of the Payroll page**, when any request is waiting: *"2 pool
-withdrawal requests waiting"*, with each one showing the person, amount, reason,
-date asked and current balance, plus **Approve** and **Decline** (a short note is
-optional).
+withdrawal requests waiting"*. Each one shows the person, the emergency type and
+their explanation, the amount, the date asked, the current balance, and their
+limit (for example *"limit ₹6,000: half of balance"*). Then **Approve** and
+**Decline** (a short note is optional).
 
 **The payroll table** gets a **Pool** column showing that month's withdrawal or
 F&F payout as `+₹1,000`. **Net** includes it. The cards at the top gain **Added
@@ -71,7 +80,12 @@ total).
 ## What staff see (/staff/pool, "My pool")
 
 - Their balance, and the history (additions and withdrawals).
-- **Ask to withdraw**: amount (up to what is available) and a reason.
+- **Ask for an emergency withdrawal**: the emergency type, a short explanation,
+  and an amount up to their limit. The screen shows the limit and how it was
+  worked out.
+- If they cannot ask yet, it says why and from when, for example *"You can ask
+  from 14 March 2027 (6 months after your last withdrawal)"* or *"Available after
+  6 months of work, from 2 May 2027"*.
 - Their requests: waiting, approved (paid with *month*), or declined with the
   owner's note. A waiting request can be withdrawn by them.
 - One waiting request at a time.
@@ -84,7 +98,9 @@ counter.
 1. **Building up.** Monthly pool ₹500, salary ₹18,000, full attendance.
    - Each month net pay is **₹18,000** (pay is unchanged).
    - After six finalized months, the balance is **₹3,000**.
-2. **A withdrawal.** In December they ask for ₹1,000 and the owner approves.
+2. **A withdrawal.** In December, after more than 6 months at the café, they
+   ask for ₹1,000 for a hospital bill and the owner approves. (Their limit was
+   ₹1,500: half of ₹3,000, below half of salary, ₹9,000.)
    - December: earned ₹18,000 + pool withdrawal ₹1,000 = **net ₹19,000**.
    - Balance: ₹3,000 − ₹1,000 + December's ₹500 = **₹2,500**.
 3. **Withdrawal and advance in the same month.** Earned ₹18,000, pool withdrawal
@@ -95,7 +111,14 @@ counter.
    - The owner ticks both *add ₹500* and *Full & final*: the payout is ₹2,500 +
      ₹500 = **₹3,000**.
    - **Net ₹15,000.** The balance is now ₹0 and the pool is closed.
-5. **Reversing a month.** The owner reverses December.
+5. **The limits.** Salary ₹18,000.
+   - Balance ₹12,000: the limit is the lower of ₹6,000 (half the balance) and
+     ₹9,000 (half the salary), so **₹6,000**.
+   - Balance ₹30,000: the lower of ₹15,000 and ₹9,000, so **₹9,000**.
+   - A withdrawal approved on 10 December: the next request can be made from
+     **10 June**.
+   - Joined on 1 September: the first request can be made from **1 March**.
+6. **Reversing a month.** The owner reverses December.
    - December's ₹500 addition and the ₹1,000 withdrawal both undo: the balance goes
      back to ₹3,000 and the approved request goes back to "approved, not yet paid".
    - Finalizing December again pays it again. Nothing is lost or paid twice.
@@ -106,8 +129,19 @@ counter.
   - Balance = additions in finalized months + one-off additions − withdrawals and
     payouts paid in finalized months.
   - **Reversing** a month undoes everything in it (the same as advances).
-- **No overdraft.** A request can be at most the balance minus requests already
-  approved but not yet paid. The owner cannot approve more than that either.
+- **The withdrawal limits are checked by the server**, both when staff ask and
+  again when the owner approves (the balance or salary may have changed in
+  between):
+  - **Amount:** at most the lower of half the *available* balance (the balance
+    minus anything approved but not yet paid) and half the monthly salary in
+    effect that day, rounded down to whole rupees.
+  - **Every 6 months:** at most one approved withdrawal in any 6 months, counted
+    from the date the last one was approved. Declined or withdrawn requests do
+    not count.
+  - **6 months of service**, counted from the person's first employment date on
+    the Payroll page. With no salary set up, they cannot ask.
+  - **Emergency type and explanation** are required (10 to 300 characters).
+- The F&F payout is not limited: it always pays the whole balance.
 - **Approved means paid with the next month that is finalized for that person.** If
   their current month is already finalized, it goes with the following month.
 - **After F&F** the pool is closed: no more additions or requests. Reversing the
@@ -127,6 +161,8 @@ counter.
 
 ## Out of scope
 
+- The owner approving more than the limits, or more often (use an advance).
+- Uploading proof such as a hospital bill.
 - Holding back part of salary, interest on the balance, or any rule that forfeits
   a balance (for example leaving without notice). F&F always pays the whole
   balance.
@@ -153,7 +189,8 @@ counter.
   - `staff_pool_entries`: one-off additions (who, amount, note, created/removed
     by and at, soft delete).
   - `staff_pool_requests`: user, amount, reason, status
-    requested/approved/declined/withdrawn, decided by/at/note, `paid_run_id`.
+    requested/approved/declined/withdrawn, emergency type (check-constrained
+    list), explanation (10–300 chars), decided by/at/note, `paid_run_id`.
     At most one `requested` per user (partial unique index).
   - `staff_pool_closures` (or equivalent), recording the F&F run.
   - `payroll_run_lines.pool_added_inr` and `pool_paid_inr`, integer, default 0.
@@ -161,8 +198,10 @@ counter.
     read-only verify queries, safe to run twice, and covered in
     `scripts/verify-db.mjs`.
 - **web-engineer:**
-  - Pure balance and pay maths in `lib/payroll/pool.ts`, with tests for the five
-    examples above. Wire them into `computePayrollLine` (net = earned −
+  - Pure balance, pay and **withdrawal-limit** maths in `lib/payroll/pool.ts`
+    (amount cap, 6-month gap, 6-month service; returns the limit and, when
+    refused, the reason and the date it opens), with tests for the six examples
+    above. The ask route and the approve route both call it. Wire them into `computePayrollLine` (net = earned −
     deductions + pool paid − advance) and freeze them on finalize in
     `app/api/owner/payroll/route.ts`. Reversal must undo the request's paid state.
   - Owner-only routes (`getOwnerUser()`) for amounts, one-off additions, and
