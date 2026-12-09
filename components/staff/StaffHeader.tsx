@@ -136,6 +136,7 @@ export function StaffHeader({
     attendance: flags.attendance,
     inventory: flags.inventory,
     coffeePass: flags.coffeePass,
+    staffPool: flags.staffPool,
     canManageCash: role === 'manager' || role === 'owner',
   });
   const primary = shell.counterMode ? nav.primary.filter((t) => COUNTER_MODE_HREFS.includes(t.href)) : nav.primary;

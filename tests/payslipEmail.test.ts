@@ -285,3 +285,31 @@ describe('renderPayslipEmail — salary advance', () => {
     expect(text).not.toContain('still to recover');
   });
 });
+
+describe('renderPayslipEmail — staff pool', () => {
+  it('shows a withdrawal and the frozen pool note', () => {
+    const { html, text } = renderPayslipEmail(
+      line({ pool_added_inr: 500, pool_paid_inr: 2000, net_pay_inr: 26_000, detail: { pool_balance_after_inr: 10_500 } }),
+      run,
+      'Ravi',
+    );
+    expect(text).toContain('Pool withdrawal: +₹2,000');
+    expect(text).toContain('Added to your pool this month: ₹500 · Pool balance now: ₹10,500');
+    expect(html).toContain('Pool withdrawal');
+  });
+
+  it('labels the full & final payout', () => {
+    const { text } = renderPayslipEmail(
+      line({ pool_added_inr: 500, pool_paid_inr: 11_000, pool_ff: true, detail: { pool_balance_after_inr: 0 } }),
+      run,
+      'Ravi',
+    );
+    expect(text).toContain('Pool payout (full & final): +₹11,000');
+    expect(text).toContain('Pool balance now: ₹0');
+  });
+
+  it('is unchanged for someone with no pool', () => {
+    const { text } = renderPayslipEmail(line(), run, 'Ravi');
+    expect(text).not.toMatch(/pool/i);
+  });
+});

@@ -12,6 +12,19 @@ import {
 } from '@/lib/payroll/compute';
 import { outstandingAdvanceInr, advancesInMonthInr, isAdvanceCounted, type TakenFact } from '@/lib/payroll/advances';
 import { fetchAll, type PageResult } from '@/lib/reports/reconcileServer';
+import {
+  approvedUnpaid,
+  approvedUnpaidInr,
+  buildPoolView,
+  isPoolClosed,
+  monthlyAmountFor,
+  poolBalanceInr,
+  poolFinalizeAmounts,
+  withdrawalLimitFor,
+  type PoolView,
+} from '@/lib/payroll/pool';
+import { loadPoolFacts, type PoolContext } from '@/lib/payroll/poolServer';
+import { istDateIso } from '@/lib/api/date';
 import { sendPayslipsForRun } from '@/lib/payroll/payslipEmail';
 import { getStaffDisplayNames } from '@/lib/staff/displayName';
 import type { AttendanceSession, PayrollRun, PayrollRunLine, StaffEmployment } from '@/lib/types';
@@ -210,6 +223,11 @@ function isMissingColumn(err: unknown): boolean {
   return code === '42703' || code === 'PGRST204';
 }
 
+/** One person's pool as the Payroll screen shows it (balance is as of now). */
+function poolViewFor(ctx: PoolContext, userId: string, monthStart: string): PoolView {
+  return buildPoolView(ctx.facts, userId, monthStart, istDateIso());
+}
+
 /** A priced day plus the clock times the payslip's day-by-day table shows. */
 type PayrollDay = PayrollDayInput & { firstIn: string | null; lastOut: string | null };
 
@@ -235,6 +253,14 @@ function advanceViewFor(
   };
 }
 
+/**
+ * Staff Pool (docs/STAFF-POOL-SPEC.md). A missing table or column (SQL not
+ * applied yet) is an empty pool, so payroll keeps working; anything else throws.
+ */
+async function loadPoolContext(admin: ReturnType<typeof createAdminSupabaseClient>): Promise<PoolContext> {
+  return loadPoolFacts(admin);
+}
+
 async function computePeriod(month: string) {
   const bounds = monthBounds(month)!;
   const admin = createAdminSupabaseClient();
@@ -248,6 +274,7 @@ async function computePeriod(month: string) {
     employment,
     shortageRows,
     advanceCtx,
+    poolCtx,
   ] = await Promise.all([
       admin.from('profiles').select('id, name, role').in('role', ['staff', 'manager', 'owner']),
       admin
@@ -269,6 +296,7 @@ async function computePeriod(month: string) {
       loadEmploymentRows(bounds.from, bounds.to),
       loadUnconsumedApprovedShortages(admin, bounds),
       loadAdvanceContext(admin),
+      loadPoolContext(admin),
     ]);
 
   const people = (profileRows ?? []) as { id: string; name: string; role: string }[];
@@ -361,6 +389,7 @@ async function computePeriod(month: string) {
       taken: advanceCtx.taken,
     });
     const advanceView = advanceViewFor(person.id, bounds, advanceCtx, advanceOutstanding);
+    const pool = buildPoolView(poolCtx.facts, person.id, bounds.from, istDateIso());
 
     const line = computePayrollLine({
       days: dayInputs,
@@ -371,6 +400,9 @@ async function computePeriod(month: string) {
       },
       cashShortageInr: shortageByUser.get(person.id) ?? 0,
       advanceOutstandingInr: advanceOutstanding,
+      // The draft previews the approved withdrawals going out with this month;
+      // the owner's F&F tick is previewed on the screen and applied at finalize.
+      poolPaidInr: pool.approvedUnpaidInr,
     });
 
     return {
@@ -379,6 +411,10 @@ async function computePeriod(month: string) {
       role: person.role,
       ...line,
       ...advanceView,
+      pool,
+      poolAddedInr: 0,
+      poolFf: false,
+      poolBalanceAfterInr: null as number | null,
       days: dayInputs,
     };
   });
@@ -392,6 +428,7 @@ async function computePeriod(month: string) {
     // consumed) — not part of the public GET shape, see the GET handler.
     shortageRows,
     advanceCtx,
+    poolCtx,
     rulesSnapshot: {
       // Expected hours = (days in month − this) × contracted hours.
       paid_leaves_per_month: DEFAULT_PAID_LEAVES_PER_MONTH,
@@ -465,12 +502,16 @@ function frozenLine(row: PayrollRunLine, run: PayrollRun, liveName: string | und
     netBeforeDeductionsInr:
       typeof d.net_before_deductions_inr === 'number'
         ? d.net_before_deductions_inr
-        : row.net_pay_inr + row.deductions_inr + row.cash_shortage_inr + advanceInr,
+        : row.net_pay_inr + row.deductions_inr + row.cash_shortage_inr + advanceInr - (row.pool_paid_inr ?? 0),
     deductionsClamped: Boolean(d.deductions_clamped ?? d.cash_shortage_clamped),
     adjustmentReason: typeof d.adjustment_reason === 'string' ? d.adjustment_reason : '',
     advanceOutstandingInr,
     advanceInr,
     advanceCarriedInr,
+    poolAddedInr: row.pool_added_inr ?? 0,
+    poolPaidInr: row.pool_paid_inr ?? 0,
+    poolFf: row.pool_ff === true,
+    poolBalanceAfterInr: typeof d.pool_balance_after_inr === 'number' ? d.pool_balance_after_inr : (null as number | null),
     netPayInr: row.net_pay_inr,
     unconfigured: false,
     blocked: false,
@@ -537,6 +578,7 @@ export async function GET(request: Request) {
         return {
           ...frozen,
           ...advanceViewFor(l.user_id, bounds, computed.advanceCtx, frozen.advanceOutstandingInr),
+          pool: poolViewFor(computed.poolCtx, l.user_id, bounds.from),
         };
       }
       return { ...l, finalized: false as const, run: null, adjustmentReason: '' };
@@ -548,8 +590,31 @@ export async function GET(request: Request) {
       .map((f) => ({
         ...f,
         ...advanceViewFor(f.user_id, bounds, computed.advanceCtx, f.advanceOutstandingInr),
+        pool: poolViewFor(computed.poolCtx, f.user_id, bounds.from),
       })),
   ];
+
+  // Pool withdrawal requests waiting for the owner (docs/STAFF-POOL-SPEC.md).
+  const nameOf = new Map(lines.map((x) => [x.user_id, x.name]));
+  const today = istDateIso();
+  const poolRequests = computed.poolCtx.facts.requests
+    .filter((r) => r.status === 'requested')
+    .sort((a, b) => a.requested_at.localeCompare(b.requested_at))
+    .map((r) => {
+      const limit = withdrawalLimitFor(computed.poolCtx.facts, r.user_id, today, r.id);
+      return {
+        id: r.id,
+        user_id: r.user_id,
+        name: nameOf.get(r.user_id) ?? 'Unknown staff',
+        amountInr: r.amount_inr,
+        emergencyType: r.emergency_type,
+        explanation: r.explanation,
+        requestedAt: r.requested_at,
+        balanceInr: poolBalanceInr(computed.poolCtx.facts, r.user_id),
+        limit,
+        closed: isPoolClosed(computed.poolCtx.facts, r.user_id),
+      };
+    });
 
   return NextResponse.json({
     month: computed.month,
@@ -558,6 +623,10 @@ export async function GET(request: Request) {
     finalizedCount: lines.filter((l) => l.finalized).length,
     blocked: lines.some((l) => !l.finalized && l.blocked),
     rulesSnapshot: computed.rulesSnapshot,
+    poolReady: computed.poolCtx.ready,
+    poolRequests,
+    // What the café owes staff in total, across every pool.
+    poolBalancesInr: lines.reduce((sum, x) => sum + x.pool.balanceInr, 0),
   });
 }
 
@@ -568,6 +637,7 @@ function runLineRow(
   line: ReturnType<typeof computePayrollLine>,
   adjustmentReason: string,
   advanceIds: string[],
+  pool: { addedInr: number; paidInr: number; ff: boolean; balanceAfterInr: number | null; requestIds: string[] },
 ) {
   const seg = line.segments[0];
   return {
@@ -595,6 +665,11 @@ function runLineRow(
     // Only sent when there is one, so finalize still works before
     // payroll_run_lines.advance_inr exists (supabase/2026-11-staff-advances.sql).
     ...(line.advanceInr > 0 ? { advance_inr: line.advanceInr } : {}),
+    // Same for the pool columns (supabase/2026-12-staff-pool.sql): only sent
+    // when there is something to record.
+    ...(pool.addedInr > 0 ? { pool_added_inr: pool.addedInr } : {}),
+    ...(pool.paidInr > 0 ? { pool_paid_inr: pool.paidInr } : {}),
+    ...(pool.ff ? { pool_ff: true } : {}),
     // The day-by-day derivation is frozen with the run. PAY-3 renders it, and
     // it is what makes the number trusted rather than re-checked.
     detail: {
@@ -612,6 +687,10 @@ function runLineRow(
             advance_ids: advanceIds,
           }
         : {}),
+      // Frozen so the payslip never changes later: the pool balance once this
+      // month counted, and which requests this month paid.
+      ...(pool.balanceAfterInr !== null ? { pool_balance_after_inr: pool.balanceAfterInr } : {}),
+      ...(pool.requestIds.length > 0 ? { pool_request_ids: pool.requestIds } : {}),
       days: draft.days.map((d) => ({
         date: d.date,
         status: d.status,
@@ -626,7 +705,8 @@ function runLineRow(
   };
 }
 
-// POST { month, user_id, apply?: { late?, cash_shortage? }, adjustment?: { amount_inr, reason } }
+// POST { month, user_id, apply?: { late?, cash_shortage? }, adjustment?: { amount_inr, reason },
+//        pool?: { add?: boolean (default true), ff?: boolean (default false) } }
 // — finalize ONE staffer's month, taking only the deductions the owner ticked.
 export async function POST(request: Request) {
   const owner = await getOwnerUser();
@@ -655,6 +735,21 @@ export async function POST(request: Request) {
     const reason = typeof a.reason === 'string' ? a.reason.trim() : '';
     if (!reason) return errorResponse(400, 'Every adjustment needs a reason.');
     if (a.amount_inr !== 0) adjustment = { amount: a.amount_inr, reason };
+  }
+
+  // Staff Pool: `add` defaults ON (the month's amount goes into their pool),
+  // `ff` defaults OFF (full & final pays out the whole balance).
+  let poolAdd = true;
+  let poolFf = false;
+  if (body.pool !== undefined && body.pool !== null) {
+    const p = body.pool as { add?: unknown; ff?: unknown };
+    if (typeof body.pool !== 'object' || Array.isArray(body.pool)) {
+      return errorResponse(400, 'pool must be an object like { add: true, ff: false }.');
+    }
+    if (p.add !== undefined && typeof p.add !== 'boolean') return errorResponse(400, 'pool.add must be true or false.');
+    if (p.ff !== undefined && typeof p.ff !== 'boolean') return errorResponse(400, 'pool.ff must be true or false.');
+    poolAdd = p.add ?? true;
+    poolFf = p.ff ?? false;
   }
 
   const admin = createAdminSupabaseClient();
@@ -689,6 +784,23 @@ export async function POST(request: Request) {
     return errorResponse(409, `${draft.name} has no salary set for this month, so there is nothing to finalize.`);
   }
 
+  // Staff Pool: what this month adds to their pool and pays out of it, worked
+  // out from the same facts the draft showed (docs/STAFF-POOL-SPEC.md).
+  const poolFacts = computed.poolCtx.facts;
+  if (poolFf && !computed.poolCtx.ready) {
+    return errorResponse(409, 'The staff pool is not set up yet. Run supabase/2026-12-staff-pool.sql on Hioc India first.');
+  }
+  const pendingRequests = approvedUnpaid(poolFacts, userId);
+  const poolAmounts = poolFinalizeAmounts({
+    monthlyInr: monthlyAmountFor(poolFacts, userId, bounds.from),
+    closed: isPoolClosed(poolFacts, userId),
+    add: poolAdd,
+    ff: poolFf,
+    balanceInr: poolBalanceInr(poolFacts, userId),
+    pending: pendingRequests,
+  });
+  if (!poolAmounts.ok) return errorResponse(409, poolAmounts.error);
+
   const line = computePayrollLine({
     days: draft.days,
     rules: rulesFromSnapshot(computed.rulesSnapshot),
@@ -700,6 +812,7 @@ export async function POST(request: Request) {
     // Worked out fresh from the advances table and finalized runs a moment
     // ago in computePeriod — the same figure the draft previewed.
     advanceOutstandingInr: draft.advanceOutstandingInr,
+    poolPaidInr: poolAmounts.paidInr,
   });
 
   const { data: runRow, error: runErr } = await admin
@@ -732,6 +845,18 @@ export async function POST(request: Request) {
     computed.advanceCtx.advances
       .filter((a) => a.user_id === userId && a.given_on <= bounds.to)
       .map((a) => a.id),
+    {
+      addedInr: poolAmounts.addedInr,
+      paidInr: poolAmounts.paidInr,
+      ff: poolAmounts.ff,
+      // Only frozen for people the pool touches, so everyone else's line is unchanged.
+      balanceAfterInr:
+        computed.poolCtx.ready &&
+        (poolAmounts.addedInr > 0 || poolAmounts.paidInr > 0 || poolAmounts.balanceAfterInr > 0)
+          ? poolAmounts.balanceAfterInr
+          : null,
+      requestIds: poolAmounts.requestIds,
+    },
   );
   const { error: lineErr } = await admin.from('payroll_run_lines').insert([row]);
   if (lineErr) {
@@ -739,6 +864,69 @@ export async function POST(request: Request) {
     // read as "this person was paid nothing".
     await admin.from('payroll_runs').delete().eq('id', run.id);
     return errorResponse(500, `Could not write the payroll line: ${lineErr.message}`);
+  }
+
+  // Staff Pool: the approved requests this line paid now point at this run, so
+  // they can never be paid twice. If that cannot be recorded the run is undone
+  // (the line goes with it): a line that says "paid" while the request still
+  // reads "unpaid" would pay it again next month.
+  const poolConflict = () =>
+    errorResponse(409, 'Another payroll for this person changed their pool at the same time. Refresh and try again.');
+  // Undo this run: requests it marked go back to unpaid, then the run (and its
+  // line, by cascade) is deleted.
+  const undoPoolRun = async () => {
+    await admin.from('staff_pool_requests').update({ paid_run_id: null }).eq('paid_run_id', run.id);
+    await admin.from('payroll_runs').delete().eq('id', run.id);
+  };
+  if (poolAmounts.requestIds.length > 0) {
+    // Postgres re-checks "still unpaid" atomically: only requests with no run,
+    // or pointing at a run that was reversed (so re-paying after a reversal
+    // works). A second finalize racing this one matches fewer rows.
+    const reversedIds = [
+      ...new Set(pendingRequests.map((r) => r.paid_run_id).filter((x): x is string => !!x)),
+    ];
+    const unpaidFilter =
+      reversedIds.length > 0
+        ? `paid_run_id.is.null,paid_run_id.in.(${reversedIds.join(',')})`
+        : 'paid_run_id.is.null';
+    const { data: marked, error: markErr } = await admin
+      .from('staff_pool_requests')
+      .update({ paid_run_id: run.id })
+      .in('id', poolAmounts.requestIds)
+      .eq('user_id', userId)
+      .eq('status', 'approved')
+      .or(unpaidFilter)
+      .select('id');
+    if (markErr) {
+      await undoPoolRun();
+      return errorResponse(500, 'Could not record the pool withdrawal against this month. Nothing was finalized; try again.');
+    }
+    if ((marked ?? []).length !== poolAmounts.requestIds.length) {
+      await undoPoolRun();
+      return poolConflict();
+    }
+  }
+
+  // Re-check the pool as the database now holds it. Two finalizes in different
+  // months can each pass the checks above; if the result is not sound, undo
+  // this one (if both undo, that is acceptable: the owner just tries again).
+  if (poolAmounts.paidInr > 0 || poolAmounts.ff) {
+    let after;
+    try {
+      after = await loadPoolFacts(admin, { userId });
+    } catch {
+      await undoPoolRun();
+      return errorResponse(500, 'Could not re-check the pool. Nothing was finalized; try again.');
+    }
+    const f = after.facts;
+    const otherFf = f.lines.some(
+      (l) => l.user_id === userId && l.pool_ff === true && l.run_id !== run.id && f.runs.some((r) => r.id === l.run_id),
+    );
+    const balance = poolBalanceInr(f, userId);
+    if (balance < 0 || balance < approvedUnpaidInr(f, userId) || (poolAmounts.ff && otherFf)) {
+      await undoPoolRun();
+      return poolConflict();
+    }
   }
 
   // CC-5: mark this person's shortage rows consumed — but ONLY if the owner

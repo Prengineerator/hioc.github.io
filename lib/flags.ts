@@ -47,6 +47,13 @@ export const flags = {
   // feature like this loses the team's trust permanently. Set
   // NEXT_PUBLIC_FLAG_ATTENDANCE=true once the on-site session is done.
   attendance: boolEnv(process.env.NEXT_PUBLIC_FLAG_ATTENDANCE, false),
+  // Staff Pool (docs/STAFF-POOL-SPEC.md): the "My pool" page and its menu link
+  // on the staff app. Default OFF until the owner has run
+  // supabase/2026-12-staff-pool.sql and set each person's amount; set
+  // NEXT_PUBLIC_FLAG_STAFF_POOL=true to show it. The owner's Payroll screen is
+  // not behind this: it only shows pool controls and works with or without
+  // the SQL applied.
+  staffPool: boolEnv(process.env.NEXT_PUBLIC_FLAG_STAFF_POOL, false),
   // Phase-6 POS rework (FLOW-1). Default OFF: it moves the Collect-payment step
   // out of a modal takeover and into a panel docked in the order pane, and the
   // owner verifies that on the real counter machine at Gate 6B before it becomes

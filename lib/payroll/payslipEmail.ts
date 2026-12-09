@@ -188,6 +188,7 @@ export function renderPayslipEmail(
     days?: unknown;
     net_before_deductions_inr?: unknown;
     advance_carried_inr?: unknown;
+    pool_balance_after_inr?: unknown;
   };
   const adjustmentReason =
     typeof detail.adjustment_reason === 'string' ? detail.adjustment_reason.trim() : '';
@@ -232,6 +233,16 @@ export function renderPayslipEmail(
       negative: true,
     });
   }
+  // Staff Pool (docs/STAFF-POOL-SPEC.md): a withdrawal or the F&F payout paid
+  // with this month, already frozen into net_pay_inr. It comes before the
+  // advance, the same order the maths takes it in.
+  const poolPaid = line.pool_paid_inr ?? 0;
+  if (poolPaid > 0) {
+    moneyRows.push({
+      label: line.pool_ff ? 'Pool payout (full & final)' : 'Pool withdrawal',
+      value: `+${rupees(poolPaid)}`,
+    });
+  }
   // Salary advance (docs/STAFF-ADVANCES-SPEC.md), already frozen into net_pay_inr.
   // `earned` above is the pre-advance figure (net_before_deductions_inr never
   // includes the advance), so the lines still add up to net pay.
@@ -258,6 +269,15 @@ export function renderPayslipEmail(
       ? detail.advance_carried_inr
       : 0;
   const carryNote = advanceCarried > 0 ? `Advance still to recover next month: ${rupees(advanceCarried)}` : '';
+
+  // Informational: what went into their pool this month and what it holds now.
+  // The balance is the figure frozen at finalize, so a later change never
+  // rewrites an old payslip.
+  const poolAdded = line.pool_added_inr ?? 0;
+  const poolNote =
+    typeof detail.pool_balance_after_inr === 'number'
+      ? `Added to your pool this month: ${rupees(poolAdded)} · Pool balance now: ${rupees(detail.pool_balance_after_inr)}`
+      : '';
 
   const rowHtml = (r: PayslipRow) =>
     `<tr><td style="padding:4px 0;color:#6b6b6b;font-size:13px;">${escapeHtml(r.label)}</td><td style="padding:4px 0;text-align:right;font-size:13px;${
@@ -294,6 +314,10 @@ export function renderPayslipEmail(
        carryNote
          ? `<p style="font-size:13px;color:#6b6b6b;margin:10px 0 0;">${escapeHtml(carryNote)}</p>`
          : ''
+     }${
+       poolNote
+         ? `<p style="font-size:13px;color:#6b6b6b;margin:10px 0 0;">${escapeHtml(poolNote)}</p>`
+         : ''
      }
      <p style="font-size:12px;color:#8a8a8a;line-height:1.5;margin-top:20px;">Questions about this payslip? Ask ${escapeHtml(CAFE_NAME)}'s owner.</p>`,
   );
@@ -317,6 +341,7 @@ export function renderPayslipEmail(
     '',
     `Net pay: ${rupees(line.net_pay_inr)}`,
     ...(carryNote ? [carryNote] : []),
+    ...(poolNote ? [poolNote] : []),
   ].join('\n');
 
   return { subject: `Your ${CAFE_NAME} payslip — ${month}`, html, text };

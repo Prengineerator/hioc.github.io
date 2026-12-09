@@ -91,6 +91,7 @@ export function PosShortcuts() {
       attendance: flags.attendance,
       inventory: flags.inventory,
       coffeePass: flags.coffeePass,
+      staffPool: flags.staffPool,
     });
     const hrefs = new Set(nav.primary.map((t) => t.href));
     return (href: string) => hrefs.has(href);

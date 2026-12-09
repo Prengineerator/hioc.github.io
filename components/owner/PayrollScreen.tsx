@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { istDateIso } from '@/lib/api/date';
 import { DataTable } from '@/components/ui/DataTable';
+import type { PoolView } from '@/lib/payroll/pool';
+import { PoolBox, PoolRequestsBanner, type PoolRequestRow } from '@/components/owner/PayrollPoolBox';
 
 interface Segment {
   monthlySalaryInr: number;
@@ -77,6 +79,14 @@ interface Line {
   advanceCarriedInr: number;
   advances: AdvanceItem[];
   advanceCarriedFromEarlierInr: number;
+  /** Staff Pool (docs/STAFF-POOL-SPEC.md): this person's pool, as of now. */
+  pool: PoolView;
+  /** Finalized lines: what the month added to / paid from the pool. A draft shows added 0; its paid is the approved withdrawals previewed (the screen re-works it per tick). */
+  poolAddedInr: number;
+  poolPaidInr: number;
+  poolFf: boolean;
+  /** Pool balance frozen on the payslip (finalized lines, when the pool was involved). */
+  poolBalanceAfterInr: number | null;
   netPayInr: number;
   unconfigured: boolean;
   blocked: boolean;
@@ -89,11 +99,19 @@ interface Month {
   lines: Line[];
   finalizedCount: number;
   blocked: boolean;
+  poolReady: boolean;
+  poolRequests: PoolRequestRow[];
+  /** What the café owes staff across every pool. */
+  poolBalancesInr: number;
 }
 
 interface Choice {
   late: boolean;
   cash: boolean;
+  /** Add this month's pool amount (on by default). */
+  poolAdd: boolean;
+  /** Full & final: pay out the whole pool balance (off by default). */
+  poolFf: boolean;
 }
 
 // SA-5 — mirrors lib/payroll/payslipEmail.ts's PayslipStatus.
@@ -106,7 +124,7 @@ interface PayslipStatus {
   sentAt: string | null;
 }
 
-const NO_CHOICE: Choice = { late: false, cash: false };
+const NO_CHOICE: Choice = { late: false, cash: false, poolAdd: true, poolFf: false };
 
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 const hm = (m: number) => `${Math.floor(m / 60)}h ${m % 60}m`;
@@ -134,21 +152,43 @@ function netWith(l: Line, c: Choice): number {
   return settle(l, c).net;
 }
 
+/** What finalizing now would add to their pool (a finalized line is read back). */
+function poolAddedFor(l: Line, c: Choice): number {
+  if (l.finalized) return l.poolAddedInr ?? 0;
+  return c.poolAdd && !l.pool.closed ? l.pool.monthlyInr : 0;
+}
+
+/** Approved withdrawals, plus the whole remaining balance when Full & final is ticked. */
+function poolPaidFor(l: Line, c: Choice): number {
+  if (l.finalized) return l.poolPaidInr ?? 0;
+  const pending = l.pool.approvedUnpaidInr;
+  const ff = c.poolFf && !l.pool.closed ? Math.max(0, l.pool.balanceInr + poolAddedFor(l, c) - pending) : 0;
+  return pending + ff;
+}
+
 /**
  * Mirrors computePayrollLine's order: earned → ticked deductions (clamped at 0)
- * → advance = min(outstanding, what is left). A finalized line is read back.
+ * → + pool paid → advance = min(outstanding, what is left). A finalized line is
+ * read back.
  */
-function settle(l: Line, c: Choice): { net: number; advance: number; carried: number } {
+function settle(l: Line, c: Choice): { net: number; advance: number; carried: number; poolPaid: number } {
   if (l.finalized) {
-    return { net: l.netPayInr, advance: l.advanceInr ?? 0, carried: l.advanceCarriedInr ?? 0 };
+    return {
+      net: l.netPayInr,
+      advance: l.advanceInr ?? 0,
+      carried: l.advanceCarriedInr ?? 0,
+      poolPaid: l.poolPaidInr ?? 0,
+    };
   }
   const taken =
     (c.late ? l.proposedDeductions.lateInr : 0) + (c.cash ? l.proposedDeductions.cashShortageInr : 0);
   const raw = l.netBeforeDeductionsInr - taken;
   const afterDeductions = taken > 0 && raw < 0 ? 0 : raw;
+  const poolPaid = poolPaidFor(l, c);
+  const afterPool = afterDeductions + poolPaid;
   const outstanding = l.advanceOutstandingInr ?? 0;
-  const advance = Math.min(outstanding, Math.max(0, afterDeductions));
-  return { net: afterDeductions - advance, advance, carried: outstanding - advance };
+  const advance = Math.min(outstanding, Math.max(0, afterPool));
+  return { net: afterPool - advance, advance, carried: outstanding - advance, poolPaid };
 }
 
 function takenWith(l: Line, c: Choice): number {
@@ -219,11 +259,12 @@ export function PayrollScreen() {
       (a, l) => ({
         net: a.net + netWith(l, choiceFor(l.user_id)),
         advances: a.advances + settle(l, choiceFor(l.user_id)).advance,
+        poolAdded: a.poolAdded + poolAddedFor(l, choiceFor(l.user_id)),
         proposed: a.proposed + (l.finalized ? 0 : proposedTotal(l)),
         people: a.people + (l.unconfigured ? 0 : 1),
         finalized: a.finalized + (l.finalized ? 1 : 0),
       }),
-      { net: 0, advances: 0, proposed: 0, people: 0, finalized: 0 },
+      { net: 0, advances: 0, poolAdded: 0, proposed: 0, people: 0, finalized: 0 },
     );
   }, [data, choiceFor]);
 
@@ -235,7 +276,12 @@ export function PayrollScreen() {
       const res = await fetch('/api/owner/payroll', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ month, user_id: l.user_id, apply: { late: c.late, cash_shortage: c.cash } }),
+        body: JSON.stringify({
+          month,
+          user_id: l.user_id,
+          apply: { late: c.late, cash_shortage: c.cash },
+          pool: { add: c.poolAdd, ff: c.poolFf },
+        }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -292,6 +338,9 @@ export function PayrollScreen() {
       'Cash shortage deducted',
       'Advance deducted',
       'Advance carried to next month',
+      'Pool added',
+      'Pool paid',
+      'Pool balance',
       'Net pay',
     ];
     const rows = data.lines.map((l) => {
@@ -321,6 +370,9 @@ export function PayrollScreen() {
         cash ? 'Yes' : 'No',
         settle(l, c).advance,
         settle(l, c).carried,
+        poolAddedFor(l, c),
+        settle(l, c).poolPaid,
+        l.pool.balanceInr,
         netWith(l, c),
       ];
     });
@@ -374,12 +426,16 @@ export function PayrollScreen() {
             </p>
           ) : null}
 
+          <PoolRequestsBanner requests={data.poolRequests ?? []} onChanged={load} />
+
           {totals ? (
-            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
               <Stat label="Finalized" value={`${totals.finalized} of ${data.lines.length}`} />
               <Stat label="People paid" value={String(totals.people)} />
               <Stat label="Deductions proposed" value={rupees(totals.proposed)} />
               <Stat label="Advances this month" value={rupees(totals.advances)} />
+              <Stat label="Added to pools this month" value={rupees(totals.poolAdded)} />
+              <Stat label="All pool balances" value={rupees(data.poolBalancesInr ?? 0)} />
               <Stat label="Total payout" value={rupees(totals.net)} strong />
             </div>
           ) : null}
@@ -395,7 +451,7 @@ export function PayrollScreen() {
             renderRowAfter={(l) =>
               expanded === l.user_id ? (
                 <tr className="border-b border-[#f0f0f0] bg-[#faf7f4]">
-                  <td colSpan={8} className="px-3 py-3">
+                  <td colSpan={9} className="px-3 py-3">
                     <Derivation line={l} />
                     {l.finalized ? (
                       <FinalizedPanel
@@ -404,6 +460,8 @@ export function PayrollScreen() {
                         error={rowError[l.user_id] ?? ''}
                         onReverse={(reason) => reverse(l, reason)}
                         onAdvanceChanged={load}
+                        month={month}
+                        poolReady={data.poolReady}
                       />
                     ) : (
                       <DraftPanel
@@ -416,6 +474,7 @@ export function PayrollScreen() {
                         error={rowError[l.user_id] ?? ''}
                         onFinalize={() => finalize(l)}
                         onAdvanceChanged={load}
+                        poolReady={data.poolReady}
                       />
                     )}
                   </td>
@@ -529,6 +588,18 @@ export function PayrollScreen() {
                 },
               },
               {
+                key: 'pool',
+                header: 'Pool',
+                filter: 'number',
+                align: 'right',
+                value: (l) => settle(l, choiceFor(l.user_id)).poolPaid,
+                cellClassName: 'whitespace-nowrap',
+                render: (l) => {
+                  const { poolPaid } = settle(l, choiceFor(l.user_id));
+                  return poolPaid > 0 ? <span className="text-green-800">+{rupees(poolPaid)}</span> : '—';
+                },
+              },
+              {
                 key: 'net',
                 header: 'Net',
                 filter: 'number',
@@ -541,7 +612,7 @@ export function PayrollScreen() {
           />
           <p className="mt-2 text-xs text-muted">
             {monthLabel(month)} · Earned = base + overtime + adjustments, before any deduction or
-            advance.
+            advance. Pool = a withdrawal or full &amp; final payout paid with the month, added to Net.
           </p>
         </>
       ) : null}
@@ -559,6 +630,7 @@ function DraftPanel({
   error,
   onFinalize,
   onAdvanceChanged,
+  poolReady,
 }: {
   line: Line;
   month: string;
@@ -569,10 +641,13 @@ function DraftPanel({
   error: string;
   onFinalize: () => void;
   onAdvanceChanged: () => void;
+  poolReady: boolean;
 }) {
   const { lateInr, cashShortageInr } = line.proposedDeductions;
   const taken = takenWith(line, choice);
-  const { net, advance, carried } = settle(line, choice);
+  const { net, advance, carried, poolPaid } = settle(line, choice);
+  const poolAdded = poolAddedFor(line, choice);
+  const ffPayout = Math.max(0, line.pool.balanceInr + poolAddedFor(line, choice) - line.pool.approvedUnpaidInr);
   const cannot = line.blocked
     ? 'Clear the unapproved days on the attendance sheet first.'
     : line.unconfigured
@@ -582,6 +657,7 @@ function DraftPanel({
   return (
     <>
     <AdvancesBox line={line} advance={advance} carried={carried} onChanged={onAdvanceChanged} />
+    <PoolBox userId={line.user_id} month={month} pool={line.pool} ready={poolReady} onChanged={onAdvanceChanged} />
     <div className="mt-4 rounded-md border border-line bg-white p-3">
       <h3 className="text-sm font-bold text-charcoal">Deductions</h3>
       {lateInr === 0 && cashShortageInr === 0 ? (
@@ -633,9 +709,44 @@ function DraftPanel({
         </>
       )}
 
+      {poolReady ? (
+        <ul className="mt-3 space-y-2">
+          <li>
+            <label className="flex cursor-pointer items-start gap-2 text-sm text-charcoal">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={choice.poolAdd && !line.pool.closed}
+                disabled={busy || line.pool.closed}
+                onChange={(e) => onChoice({ poolAdd: e.target.checked })}
+              />
+              <span>
+                Add <strong>{rupees(line.pool.monthlyInr)}</strong> to pool this month
+                {line.pool.closed ? ' (pool is closed)' : ''}
+              </span>
+            </label>
+          </li>
+          <li>
+            <label className="flex cursor-pointer items-start gap-2 text-sm text-charcoal">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={choice.poolFf && !line.pool.closed}
+                disabled={busy || line.pool.closed}
+                onChange={(e) => onChoice({ poolFf: e.target.checked })}
+              />
+              <span>
+                Full &amp; final: pay out the whole pool balance (<strong>{rupees(ffPayout)}</strong>)
+              </span>
+            </label>
+          </li>
+        </ul>
+      ) : null}
+
       <p className="mt-3 text-sm text-charcoal">
         Earned {rupees(line.netBeforeDeductionsInr)}
         {taken > 0 ? ` − deductions ${rupees(taken)}` : ''}
+        {poolPaid > 0 ? ` + pool ${rupees(poolPaid)}` : ''}
         {advance > 0 ? ` − advance ${rupees(advance)}` : ''} = <strong>Net {rupees(net)}</strong>
         {taken > 0 && net === 0 ? (
           <span className="ml-1 text-amber-800">
@@ -654,6 +765,12 @@ function DraftPanel({
         {busy ? 'Finalizing…' : `Finalize ${line.name} — ${rupees(net)}`}
       </button>
       {cannot ? <p className="mt-2 text-xs text-amber-800">{cannot}</p> : null}
+      {poolAdded > 0 || poolPaid > 0 ? (
+        <p className="mt-1 text-xs text-muted">
+          Pool: {rupees(poolAdded)} added, {rupees(poolPaid)} paid out. Balance after{' '}
+          {rupees(line.pool.balanceInr + poolAdded - poolPaid)}.
+        </p>
+      ) : null}
       <p className="mt-2 text-xs text-muted">
         Freezes {line.name}&apos;s {monthLabel(month)} and emails their payslip. Their attendance for
         the month can&apos;t be edited afterwards without reversing. Other staff are not affected.
@@ -836,12 +953,16 @@ function FinalizedPanel({
   error,
   onReverse,
   onAdvanceChanged,
+  month,
+  poolReady,
 }: {
   line: Line;
   busy: boolean;
   error: string;
   onReverse: (reason: string) => void;
   onAdvanceChanged: () => void;
+  month: string;
+  poolReady: boolean;
 }) {
   const [reason, setReason] = useState('');
   const runId = line.run?.id ?? null;
@@ -855,6 +976,7 @@ function FinalizedPanel({
       carried={line.advanceCarriedInr ?? 0}
       onChanged={onAdvanceChanged}
     />
+    <PoolBox userId={line.user_id} month={month} pool={line.pool} ready={poolReady} onChanged={onAdvanceChanged} />
     <div className="mt-4 rounded-md border border-green-300 bg-white p-3">
       <h3 className="text-sm font-bold text-green-900">
         Finalized{line.run?.finalized_at ? ` ${payslipSentAtLabel(line.run.finalized_at)}` : ''}
@@ -880,6 +1002,12 @@ function FinalizedPanel({
             Adjustment {line.adjustmentsInr > 0 ? '+' : '−'}
             {rupees(Math.abs(line.adjustmentsInr))}
             {line.adjustmentReason ? ` — ${line.adjustmentReason}` : ''}
+          </li>
+        ) : null}
+        {line.poolAddedInr > 0 ? <li>Added to pool {rupees(line.poolAddedInr)}</li> : null}
+        {line.poolPaidInr > 0 ? (
+          <li>
+            {line.poolFf ? 'Pool payout (full & final)' : 'Pool withdrawal'} +{rupees(line.poolPaidInr)}
           </li>
         ) : null}
         {line.advanceInr > 0 ? <li>Salary advance −{rupees(line.advanceInr)}</li> : null}

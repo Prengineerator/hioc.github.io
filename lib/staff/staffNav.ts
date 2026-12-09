@@ -35,6 +35,8 @@ export interface StaffNavInput {
    * entry also needs `canTakeOrders`.
    */
   coffeePass?: boolean;
+  /** Staff Pool (docs/STAFF-POOL-SPEC.md): NEXT_PUBLIC_FLAG_STAFF_POOL; optional, read off when absent. */
+  staffPool?: boolean;
 }
 
 export interface StaffNav {
@@ -76,6 +78,8 @@ function backOffice(input: StaffNavInput): StaffTab[] {
           { href: '/staff/leave', label: 'Leave' },
         ]
       : []),
+    // Staff Pool: their own balance and emergency withdrawals.
+    ...(input.staffPool ? [{ href: '/staff/pool', label: 'My pool' }] : []),
     // Inventory (docs/INVENTORY-SPEC.md): requests, verifying deliveries at
     // the POS, recipes.
     ...(input.inventory ? [STOCK] : []),

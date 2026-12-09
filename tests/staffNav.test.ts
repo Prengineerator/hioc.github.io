@@ -152,3 +152,12 @@ describe('isActiveTab', () => {
     expect(isActiveTab('/staff/settings/printers', '/staff/settings')).toBe(true);
   });
 });
+
+describe('staffNav — My pool', () => {
+  it('shows My pool under More only when the staff pool flag is on', () => {
+    const on = staffNav({ surface: 'pos', canTakeOrders: true, staffPos: true, attendance: false, staffPool: true });
+    expect(on.more.find((t) => t.label === 'My pool')?.href).toBe('/staff/pool');
+    const off = staffNav({ surface: 'pos', canTakeOrders: true, staffPos: true, attendance: false });
+    expect(off.more.map((t) => t.label)).not.toContain('My pool');
+  });
+});

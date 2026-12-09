@@ -142,6 +142,12 @@ export interface PayrollLine {
    * remainder into a future run is out of scope — this just flags it.
    */
   deductionsClamped: boolean;
+  /**
+   * Staff Pool (docs/STAFF-POOL-SPEC.md): approved withdrawal (or F&F payout)
+   * paid with this month, whole rupees. Added after the deductions and before
+   * the advance. 0 when none.
+   */
+  poolPaidInr: number;
   /** Salary advance still owed going into this month, whole rupees (0 when none). */
   advanceOutstandingInr: number;
   /** The advance ACTUALLY taken off this month: min(outstanding, net after deductions). */
@@ -217,13 +223,20 @@ function settleAdvance(
   };
 }
 
+/**
+ * Order of the maths after earnings: ticked deductions (clamped at 0) → plus
+ * the pool paid this month → the advance, from what is left. With no pool paid
+ * this is exactly the earlier advance-only behaviour.
+ */
 function withAdvance<T extends { netPayInr: number }>(
   settled: T,
   outstanding: number,
-): Omit<T, 'netPayInr'> & ReturnType<typeof settleAdvance> {
+  poolPaidRaw = 0,
+): Omit<T, 'netPayInr'> & ReturnType<typeof settleAdvance> & { poolPaidInr: number } {
   const { netPayInr: _net, ...rest } = settled;
   void _net;
-  return { ...rest, ...settleAdvance(settled.netPayInr, outstanding) };
+  const poolPaidInr = Math.max(0, Math.floor(Number.isFinite(poolPaidRaw) ? poolPaidRaw : 0));
+  return { ...rest, poolPaidInr, ...settleAdvance(settled.netPayInr + poolPaidInr, outstanding) };
 }
 
 /** Round half-up to whole rupees. */
@@ -272,8 +285,13 @@ export function computePayrollLine(params: {
    * lib/payroll/advances.ts). Taken off last, after the ticked deductions.
    */
   advanceOutstandingInr?: number;
+  /**
+   * Staff Pool (lib/payroll/pool.ts): the approved withdrawal / F&F payout paid
+   * with this month, whole rupees. Added to net pay before the advance.
+   */
+  poolPaidInr?: number;
 }): PayrollLine {
-  const { days, rules, adjustmentsInr = 0, apply = {}, advanceOutstandingInr = 0 } = params;
+  const { days, rules, adjustmentsInr = 0, apply = {}, advanceOutstandingInr = 0, poolPaidInr = 0 } = params;
   const proposedCashShortageInr = Math.max(0, Math.round(params.cashShortageInr ?? 0));
 
   const employed = days.filter((d) => d.employmentKey !== null);
@@ -304,7 +322,11 @@ export function computePayrollLine(params: {
       adjustmentsInr,
       proposedDeductions,
       netBeforeDeductionsInr: adjustmentsInr,
-      ...withAdvance(settleDeductions(adjustmentsInr, proposedDeductions, apply), advanceOutstandingInr),
+      ...withAdvance(
+        settleDeductions(adjustmentsInr, proposedDeductions, apply),
+        advanceOutstandingInr,
+        poolPaidInr,
+      ),
       unconfigured: true,
       blocked,
       segments: [],
@@ -408,6 +430,7 @@ export function computePayrollLine(params: {
     ...withAdvance(
       settleDeductions(netBeforeDeductionsInr, proposedDeductions, apply),
       advanceOutstandingInr,
+      poolPaidInr,
     ),
     unconfigured: false,
     blocked,

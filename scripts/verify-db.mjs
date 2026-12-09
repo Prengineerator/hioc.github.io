@@ -1380,6 +1380,23 @@ async function checkCashCounts() {
     else fail('staff_advances is not readable by the anon key', 'RLS/REVOKE is missing: apply supabase/2026-11-staff-advances.sql');
   }
 
+  // Staff Pool (2026-12-staff-pool.sql): frozen pool figures on a payroll line
+  // and three owner-only tables (RLS on, no policies, REVOKE).
+  const poolLine = await rest('/payroll_run_lines?select=pool_added_inr,pool_paid_inr,pool_ff&limit=1');
+  if (poolLine.ok) pass('payroll_run_lines.pool_added_inr / pool_paid_inr / pool_ff exist');
+  else fail('payroll_run_lines.pool_added_inr / pool_paid_inr / pool_ff exist', errKind(poolLine) === 'no_column' ? 'apply supabase/2026-12-staff-pool.sql' : errText(poolLine));
+
+  for (const table of ['staff_pool_settings', 'staff_pool_entries', 'staff_pool_requests']) {
+    const t = await rest(`/${table}?select=id&limit=1`);
+    if (t.ok) pass(`${table} exists`);
+    else fail(`${table} exists`, errKind(t) === 'no_table' || errKind(t) === 'no_column' ? 'apply supabase/2026-12-staff-pool.sql' : errText(t));
+    if (t.ok) {
+      const anonT = await rest(`/${table}?select=id&limit=1`, { key: ANON });
+      if (!anonT.ok) pass(`${table} is not readable by the anon key`, `anon was refused (${errText(anonT)})`);
+      else fail(`${table} is not readable by the anon key`, 'RLS/REVOKE is missing: apply supabase/2026-12-staff-pool.sql');
+    }
+  }
+
   for (const table of ['cash_counts', 'cash_movements', 'cash_count_overrides', 'cash_shortages']) {
     const r = await rest(`/${table}?select=id&limit=1`);
     if (!r.ok) {

@@ -68,6 +68,7 @@ const UNGATED_PREFIXES = [
   '/staff/cash',
   '/staff/attendance',
   '/staff/leave',
+  '/staff/pool',
   '/staff/settings',
   '/staff/device',
   '/staff/printers',

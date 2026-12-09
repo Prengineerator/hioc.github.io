@@ -1108,6 +1108,14 @@ export interface PayrollRunLine {
    * absent on rows read before that column exists.
    */
   advance_inr?: number;
+  /**
+   * Staff Pool (supabase/2026-12-staff-pool.sql): pool amount added in this
+   * finalized line, the withdrawal or F&F payout paid in it, and whether it was
+   * the F&F payout. Absent on rows read before those columns exist.
+   */
+  pool_added_inr?: number;
+  pool_paid_inr?: number;
+  pool_ff?: boolean;
   net_pay_inr: number;
   detail: Record<string, unknown>;
 }
@@ -1124,6 +1132,50 @@ export interface StaffAdvance {
   created_at: string;
   removed_at: string | null;
   removed_by: string | null;
+}
+
+/** Monthly pool amount, effective-dated (staff_pool_settings). */
+export interface StaffPoolSetting {
+  id: string;
+  user_id: string;
+  /** Whole rupees, 0 to 10000. */
+  monthly_inr: number;
+  /** First day of a month, YYYY-MM-DD. */
+  effective_from: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+/** One-off addition to a person's pool (staff_pool_entries; soft-deleted via removed_at). */
+export interface StaffPoolEntry {
+  id: string;
+  user_id: string;
+  amount_inr: number;
+  /** IST calendar date, YYYY-MM-DD. */
+  given_on: string;
+  note: string;
+  created_by: string | null;
+  created_at: string;
+  removed_at: string | null;
+  removed_by: string | null;
+}
+
+export type StaffPoolEmergencyType = 'medical' | 'family' | 'accident' | 'other';
+export type StaffPoolRequestStatus = 'requested' | 'approved' | 'declined' | 'withdrawn';
+
+/** Emergency withdrawal request (staff_pool_requests). Paid = paid_run_id points at a finalized run. */
+export interface StaffPoolRequest {
+  id: string;
+  user_id: string;
+  amount_inr: number;
+  emergency_type: StaffPoolEmergencyType;
+  explanation: string;
+  status: StaffPoolRequestStatus;
+  requested_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string;
+  paid_run_id: string | null;
 }
 
 // ---------------------------------------------------------------------------

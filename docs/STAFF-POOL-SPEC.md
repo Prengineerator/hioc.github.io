@@ -183,6 +183,9 @@ counter.
 1. **Database.** Run the new SQL file (to be added in `supabase/`) on **Hioc
    India** in the Supabase SQL editor **before** the new code goes live.
 2. **Merge and release** the pull request once you are happy with it.
+   The owner Payroll page works as soon as it is released. The staff **My pool**
+   screen stays hidden until you turn it on: in Vercel, set
+   `NEXT_PUBLIC_FLAG_STAFF_POOL` to `true` for Production and redeploy.
 3. **Set each person's monthly amount** on the Payroll page, and add any starting
    balances as one-off amounts.
 4. **Tell staff** about **My pool** on the staff app, and that the pool is the
