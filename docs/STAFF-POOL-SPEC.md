@@ -13,8 +13,8 @@ which this feature sits next to on the Payroll page.
   own pool balance**.
 - A staff member can **ask to withdraw** from their balance on the staff app
   (**/staff/pool**), **only for an emergency** and within limits:
-  - at most **half their pool balance**, and never more than **half their monthly
-    salary**, whichever is lower;
+  - at most **half their pool balance**, and **half a month's salary always
+    stays in the pool**: it can never be withdrawn;
   - at most **once every 6 months**;
   - only after **6 months** of working at the café.
 - The owner **approves or declines** it on the Payroll page. An approved amount is
@@ -23,7 +23,7 @@ which this feature sits next to on the Payroll page.
   month. Their **whole remaining balance is paid out** in that payslip and the pool
   closes.
 
-> Earned ₹18,000 + pool withdrawal ₹1,000 − advance ₹0 = **Net ₹19,000**
+> Earned ₹18,000 + pool withdrawal ₹2,000 − advance ₹0 = **Net ₹20,000**
 
 ## Decisions (owner, 2026-12-09)
 
@@ -32,7 +32,7 @@ which this feature sits next to on the Payroll page.
 | Whose money goes in | The café adds it **on top of salary**. Nothing is held back from pay. |
 | Pool per person or shared | **Per person.** Each staffer has their own balance. |
 | Withdrawals | **Staff ask on the staff app, the owner approves**, and the amount is paid with that month's salary. |
-| When a withdrawal is allowed | **Emergencies only.** At most **50% of the balance and at most 50% of monthly salary** (the lower of the two), **once every 6 months**, and only after **6 months** of service. |
+| When a withdrawal is allowed | **Emergencies only.** At most **50% of the balance**, and the balance must **never go below half a month's salary** (that part stays until F&F). **Once every 6 months**, and only after **6 months** of service. |
 
 Product owner defaults (say if any should change):
 
@@ -51,29 +51,29 @@ Product owner defaults (say if any should change):
 **At the top of the Payroll page**, when any request is waiting: *"2 pool
 withdrawal requests waiting"*. Each one shows the person, the emergency type and
 their explanation, the amount, the date asked, the current balance, and their
-limit (for example *"limit ₹6,000: half of balance"*). Then **Approve** and
+limit (for example *"limit ₹3,000: ₹9,000 must stay in the pool"*). Then **Approve** and
 **Decline** (a short note is optional).
 
 **The payroll table** gets a **Pool** column showing that month's withdrawal or
-F&F payout as `+₹1,000`. **Net** includes it. The cards at the top gain **Added
+F&F payout as `+₹2,000`. **Net** includes it. The cards at the top gain **Added
 to pools this month** and **All pool balances** (what the café owes staff in
 total).
 
 **Opening a person's row** shows a **Pool** box:
 
 1. **Monthly amount**: ₹500, with **Change**.
-2. **Balance**: ₹3,000.
+2. **Balance**: ₹12,000, and what can be withdrawn now.
 3. **History**: monthly additions, one-off additions, withdrawals and the F&F
    payout, with dates.
 4. **Add one-off amount**: amount and note.
 
 **The Finalize step** gains two ticks:
 - *Add ₹500 to pool this month* (on by default).
-- *Full & final: pay out the whole pool balance (₹3,500)* (off by default).
+- *Full & final: pay out the whole pool balance (₹11,000)* (off by default).
 
 **The payslip email** gains:
-- *Pool withdrawal +₹1,000* or *Pool payout (full & final) +₹3,500*.
-- *Added to your pool this month: ₹500 · Pool balance now: ₹2,500*.
+- *Pool withdrawal +₹2,000* or *Pool payout (full & final) +₹11,000*.
+- *Added to your pool this month: ₹500 · Pool balance now: ₹10,500*.
 
 **CSV export** gains *Pool added*, *Pool paid* and *Pool balance*.
 
@@ -97,30 +97,35 @@ counter.
 
 1. **Building up.** Monthly pool ₹500, salary ₹18,000, full attendance.
    - Each month net pay is **₹18,000** (pay is unchanged).
-   - After six finalized months, the balance is **₹3,000**.
-2. **A withdrawal.** In December, after more than 6 months at the café, they
-   ask for ₹1,000 for a hospital bill and the owner approves. (Their limit was
-   ₹1,500: half of ₹3,000, below half of salary, ₹9,000.)
-   - December: earned ₹18,000 + pool withdrawal ₹1,000 = **net ₹19,000**.
-   - Balance: ₹3,000 − ₹1,000 + December's ₹500 = **₹2,500**.
+   - After six finalized months the balance is **₹3,000**. That is below ₹9,000
+     (half a month's salary), so **nothing can be withdrawn yet**.
+   - After two years the balance is **₹12,000**.
+2. **A withdrawal.** With ₹12,000 in the pool, they ask for ₹2,000 in December
+   for a hospital bill, and the owner approves.
+   - Their limit was **₹3,000**: ₹9,000 must stay in the pool.
+   - December: earned ₹18,000 + pool withdrawal ₹2,000 = **net ₹20,000**.
+   - Balance: ₹12,000 − ₹2,000 + December's ₹500 = **₹10,500**.
 3. **Withdrawal and advance in the same month.** Earned ₹18,000, pool withdrawal
-   ₹1,000, advance ₹4,000.
-   - **Net ₹15,000** (the advance comes off last, as today).
+   ₹2,000, advance ₹4,000.
+   - **Net ₹16,000** (the advance comes off last, as today).
 4. **Full & final.** They leave on 20 January.
    - Earned ₹12,000 for January.
-   - The owner ticks both *add ₹500* and *Full & final*: the payout is ₹2,500 +
-     ₹500 = **₹3,000**.
-   - **Net ₹15,000.** The balance is now ₹0 and the pool is closed.
+   - The owner ticks both *add ₹500* and *Full & final*: the payout is ₹10,500 +
+     ₹500 = **₹11,000**. That includes the ₹9,000 that had to stay in the pool.
+   - **Net ₹23,000.** The balance is now ₹0 and the pool is closed.
 5. **The limits.** Salary ₹18,000.
-   - Balance ₹12,000: the limit is the lower of ₹6,000 (half the balance) and
-     ₹9,000 (half the salary), so **₹6,000**.
-   - Balance ₹30,000: the lower of ₹15,000 and ₹9,000, so **₹9,000**.
+   - Half a month's salary, **₹9,000, always stays** in the pool.
+   - Balance ₹8,000: below ₹9,000, so **nothing can be withdrawn yet**.
+   - Balance ₹12,000: half is ₹6,000, but only ₹3,000 is above the ₹9,000 that
+     stays, so the limit is **₹3,000**.
+   - Balance ₹30,000: half is ₹15,000, and ₹21,000 is above the ₹9,000, so the
+     limit is **₹15,000**.
    - A withdrawal approved on 10 December: the next request can be made from
      **10 June**.
    - Joined on 1 September: the first request can be made from **1 March**.
 6. **Reversing a month.** The owner reverses December.
-   - December's ₹500 addition and the ₹1,000 withdrawal both undo: the balance goes
-     back to ₹3,000 and the approved request goes back to "approved, not yet paid".
+   - December's ₹500 addition and the ₹2,000 withdrawal both undo: the balance goes
+     back to ₹12,000 and the approved request goes back to "approved, not yet paid".
    - Finalizing December again pays it again. Nothing is lost or paid twice.
 
 ## Rules that keep it safe
@@ -132,9 +137,11 @@ counter.
 - **The withdrawal limits are checked by the server**, both when staff ask and
   again when the owner approves (the balance or salary may have changed in
   between):
-  - **Amount:** at most the lower of half the *available* balance (the balance
-    minus anything approved but not yet paid) and half the monthly salary in
-    effect that day, rounded down to whole rupees.
+  - **Amount:** limit = the lower of (a) half the *available* balance and (b)
+    the available balance minus half the monthly salary in effect that day,
+    never below ₹0, and rounded down to whole rupees. *Available* means the
+    balance minus anything approved but not yet paid. Half a month's salary
+    therefore always stays in the pool until F&F.
   - **Every 6 months:** at most one approved withdrawal in any 6 months, counted
     from the date the last one was approved. Declined or withdrawn requests do
     not count.
