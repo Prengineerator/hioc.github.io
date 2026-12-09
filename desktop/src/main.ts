@@ -251,6 +251,9 @@ function createWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      // Keep timers running when the window is behind another app or
+      // minimised: the 5 s alarm re-ring and the new-order watch depend on them.
+      backgroundThrottling: false,
       // No inspector in a packaged build — a counter machine has no reason to
       // ever show DevTools, and it also stops F12/Ctrl+Shift+I from doing
       // anything (guardKeyboardShortcuts below is belt-and-suspenders on top
@@ -414,6 +417,13 @@ function checkForUpdates(): void {
     console.error('[hioc-pos] update check failed:', err);
   });
 }
+
+// The counter app starts at Windows login and reloads itself after a crash, so
+// nobody has tapped the page when the first order arrives. Chromium would keep
+// the order alarm silent until a tap. This window only ever loads the
+// allowlisted staff site, so letting it play audio without a gesture is safe.
+// Must be set before the app is ready.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const gotLock = app.requestSingleInstanceLock();
 

@@ -601,6 +601,19 @@ export function StaffHeader({
         </div>
       </div>
 
+      {/* The alarm is on but the browser is blocking sound: say so on every
+          page, not only when orders are waiting. Hidden when it is off on purpose. */}
+      {shell.soundOn && !shell.soundReady ? (
+        <button
+          type="button"
+          onClick={shell.toggleSound}
+          className="flex min-h-[40px] w-full items-center justify-center gap-2 bg-amber-400 px-4 py-2 text-sm font-bold text-charcoal hover:bg-amber-300"
+        >
+          <span aria-hidden>🔔</span>
+          <span>Order alarm is blocked by the browser. Tap here to turn it on.</span>
+        </button>
+      ) : null}
+
       {/* Phone drawer: every tab, then the controls, full-width tap targets. */}
       {menuOpen ? (
         <div id="staff-mobile-menu" className="border-t border-cream/10 px-4 pb-4 md:hidden">

@@ -18,7 +18,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ORDERS_COALESCE_MS, usePostgresChangesRefresh } from '@/lib/realtime/hooks';
-import { isChimeUnlocked, playChime, unlockChime } from '@/lib/staff/chime';
+import { isChimeUnlocked, onChimeStateChange, playChime, unlockChime } from '@/lib/staff/chime';
 import { COUNTER_MODE_KEY, SOUND_PREF_KEY, nextNewOrderIds, readSoundPref } from '@/lib/staff/newOrderWatch';
 import { canEditMenu, canTakeOrders, type StaffSurface } from '@/lib/staff/surfaceRules';
 import { usePosRefresh } from '@/lib/staff/posRefresh';
@@ -127,6 +127,12 @@ export function StaffShell({
     setSoundOn(readSoundPref(readStorage('local', SOUND_PREF_KEY)));
     setSoundReady(isChimeUnlocked());
     setCounterModeState(readStorage('session', COUNTER_MODE_KEY) === 'on');
+    // Try to start audio now: it works with no tap in the desktop app and in
+    // installed apps. Elsewhere it stays blocked until the first gesture below.
+    void unlockChime().then((ok) => setSoundReady(ok));
+    // "Ready" follows the live audio state, so a context the browser suspends
+    // later shows the warning again.
+    return onChimeStateChange(() => setSoundReady(isChimeUnlocked()));
   }, []);
 
   // Unlock audio on the first gesture anywhere, and again whenever the tab
@@ -137,9 +143,18 @@ export function StaffShell({
       void unlockChime().then((ok) => setSoundReady(ok));
     };
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && isChimeUnlocked()) unlock();
+      if (document.visibilityState === 'visible') unlock();
     };
-    const events: (keyof DocumentEventMap)[] = ['pointerdown', 'keydown', 'touchstart'];
+    // pointerup/touchend/click carry the user activation a touch tap needs;
+    // pointerdown/touchstart do not count as one for touch in Chromium.
+    const events: (keyof DocumentEventMap)[] = [
+      'pointerdown',
+      'pointerup',
+      'keydown',
+      'touchstart',
+      'touchend',
+      'click',
+    ];
     for (const e of events) document.addEventListener(e, unlock, { capture: true, passive: true });
     document.addEventListener('visibilitychange', onVisible);
     return () => {
