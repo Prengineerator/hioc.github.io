@@ -420,8 +420,10 @@ function checkForUpdates(): void {
 
 // The counter app starts at Windows login and reloads itself after a crash, so
 // nobody has tapped the page when the first order arrives. Chromium would keep
-// the order alarm silent until a tap. This window only ever loads the
-// allowlisted staff site, so letting it play audio without a gesture is safe.
+// the order alarm silent until a tap. The switch covers the whole app: every
+// window and frame it opens is on the allowlist (allowedOrigin.ts) or
+// same-origin, so letting them play audio without a gesture is safe. Keep it
+// that way: a third-party frame on a staff page would get this too.
 // Must be set before the app is ready.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
