@@ -8,7 +8,7 @@
 
 import 'server-only';
 import { createAdminSupabaseClient } from '@/lib/supabase-server';
-import { istDateDaysAgo } from '@/lib/api/date';
+import { istDateDaysAgo, startOfTodayIstIso } from '@/lib/api/date';
 import { isMissingColumnError } from '@/lib/api/postgrest';
 import { getStaffDisplayNames } from '@/lib/staff/displayName';
 import {
@@ -136,7 +136,7 @@ export interface TodayAtAGlance {
   revenue: GlanceMetric;
   orders: GlanceMetric;
   aov: GlanceMetric;
-  inProgress: number; // live count of non-terminal orders (received..ready)
+  inProgress: number; // today's (IST) non-terminal orders (received..ready); matches Live operations
 }
 
 function metric(value: number, prior: number): GlanceMetric {
@@ -146,8 +146,10 @@ function metric(value: number, prior: number): GlanceMetric {
 
 /**
  * Today-at-a-glance (O1): revenue, order count, AOV — each vs. the same weekday
- * last week — plus a live in-progress count. Reads the daily-sales view for the
- * two comparison days and counts live active orders directly.
+ * last week — plus an in-progress count. Reads the daily-sales view for the
+ * two comparison days and counts today's (IST) active orders directly, so the
+ * number matches the Live operations panel (orders left open on past days are
+ * not counted).
  */
 export async function getTodayAtAGlance(): Promise<TodayAtAGlance> {
   const admin = createAdminSupabaseClient();
@@ -162,7 +164,8 @@ export async function getTodayAtAGlance(): Promise<TodayAtAGlance> {
     admin
       .from('orders')
       .select('id', { count: 'exact', head: true })
-      .in('status', ['received', 'accepted', 'preparing', 'ready']),
+      .in('status', ['received', 'accepted', 'preparing', 'ready'])
+      .gte('created_at', startOfTodayIstIso()),
   ]);
 
   const rows = (sales ?? []) as DailySalesRow[];

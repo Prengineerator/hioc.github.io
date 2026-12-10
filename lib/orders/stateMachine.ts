@@ -46,10 +46,21 @@ export interface TransitionRule {
   requiresReason?: boolean;
   // Which customer notification (if any) fires on this transition (F4).
   notify?: NotificationEvent;
+  // Overnight-close rules (OC-4): visible to the `system` actor only. For every
+  // other actor, and for findTransition, the pair reads as if the rule did not
+  // exist (accepted/preparing → completed stays 'not_allowed').
+  systemCloseOnly?: boolean;
   // Optional business-rule guard evaluated AFTER the actor + reason checks
   // (FND3-5, e.g. dine-in must be settled before it completes). Returns
   // `{ ok: false, code, message }` to block with a specific reason.
   guard?: (ctx: TransitionContext) => { ok: boolean; code?: string; message?: string };
+}
+
+function systemCloseGuard(ctx: TransitionContext): { ok: boolean; code?: string; message?: string } {
+  if (ctx.paymentStatus !== 'paid' || (ctx.balanceDueInr ?? 0) > 0) {
+    return { ok: false, code: 'payment_required', message: 'Only a paid order with nothing owed can be closed automatically' };
+  }
+  return { ok: true };
 }
 
 // The allowed-transitions table from docs/PHASE-1-SPEC.md §F1. Anything not
@@ -103,12 +114,23 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   },
   // A ready order nobody collects can be cancelled by a manager (H4) rather
   // than wrongly force-completed (which would earn loyalty on an uncollected order).
+  // The overnight close below is the owner-approved exception: it completes PAID
+  // orders only, system-only (docs/OVERNIGHT-CLOSE-SPEC.md).
   { from: 'ready', to: 'cancelled', actors: ['owner'], requiresReason: true, notify: 'cancelled' },
   // 'placed' = online-payment order not yet captured. System promotes it to
   // 'received' on capture; the customer may abandon it, and a manager (or the
   // auto-expiry sweep) may cancel it (H4/H5).
   { from: 'placed', to: 'received', actors: ['system'] },
   { from: 'placed', to: 'cancelled', actors: ['owner', 'customer', 'system'], requiresReason: true, notify: 'cancelled' },
+  // Overnight close (docs/OVERNIGHT-CLOSE-SPEC.md, OC-4): the system alone may
+  // complete a PAID order with nothing owed that staff left open. No staff,
+  // owner or customer gains a move, and there is no `notify` (OC-6). Unlike the
+  // staff rule above, payment must be stated: an absent payment status fails, and
+  // a comp plays no part. For ready → completed this rule sits AFTER the staff
+  // rule; canTransition picks the rule the actor satisfies.
+  { from: 'accepted', to: 'completed', actors: ['system'], systemCloseOnly: true, guard: systemCloseGuard },
+  { from: 'preparing', to: 'completed', actors: ['system'], systemCloseOnly: true, guard: systemCloseGuard },
+  { from: 'ready', to: 'completed', actors: ['system'], systemCloseOnly: true, guard: systemCloseGuard },
 ];
 
 // owner can do anything staff can (OWN-002) — expand actor sets accordingly.
@@ -123,7 +145,7 @@ export function findTransition(
   from: OrderStatus | null,
   to: OrderStatus,
 ): TransitionRule | undefined {
-  return TRANSITIONS.find((t) => t.from === from && t.to === to);
+  return TRANSITIONS.find((t) => t.from === from && t.to === to && !t.systemCloseOnly);
 }
 
 export interface TransitionCheck {
@@ -145,7 +167,12 @@ export function canTransition(
   reason?: string,
   context?: TransitionContext,
 ): TransitionCheck {
-  const rule = findTransition(from, to);
+  // The overnight-close rules are the system's alone; every other actor sees the
+  // table exactly as it was before them (staff rule first, or no rule at all).
+  const rule =
+    (actorRole === 'system'
+      ? TRANSITIONS.find((t) => t.from === from && t.to === to && actorSatisfies(t, actorRole))
+      : undefined) ?? findTransition(from, to);
   if (!rule) {
     return {
       ok: false,
