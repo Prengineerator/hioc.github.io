@@ -113,14 +113,22 @@ export async function DELETE(request: Request) {
   } | null;
   if (!adv || adv.removed_at) return errorResponse(404, 'That advance was not found.');
 
-  // Already counted by a finalized month (a finalized run ending on or after
-  // the advance date, finalized after the advance was created): reverse it first.
+  // Already counted by a finalized month (a finalized run whose payday cutoff,
+  // the 10th of the next month, is on or after the advance date, finalized
+  // after the advance was created): reverse it first. The cutoff test is in
+  // isAdvanceCounted, so fetch runs ending up to a month before the advance.
+  const earliestEnd = (() => {
+    const [y, m] = adv.given_on.split('-').map(Number);
+    const py = m === 1 ? y - 1 : y;
+    const pm = m === 1 ? 12 : m - 1;
+    return `${py}-${String(pm).padStart(2, '0')}-01`;
+  })();
   const { data: locks, error: lockErr } = await admin
     .from('payroll_runs')
     .select('id, user_id, period_end, finalized_at')
     .eq('user_id', adv.user_id)
     .eq('status', 'finalized')
-    .gte('period_end', adv.given_on);
+    .gte('period_end', earliestEnd);
   if (lockErr) return errorResponse(500, 'Could not check payroll.');
   if (
     isAdvanceCounted(

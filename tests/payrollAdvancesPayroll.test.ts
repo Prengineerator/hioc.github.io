@@ -173,9 +173,9 @@ const adv = (over: Row = {}): Row => ({
   id: 'a1',
   user_id: 'staff-1',
   amount_inr: 3000,
-  given_on: '2026-08-05',
+  given_on: '2026-08-15',
   note: 'UPI',
-  created_at: '2026-08-05T06:00:00Z',
+  created_at: '2026-08-15T06:00:00Z',
   removed_at: null,
   ...over,
 });
@@ -200,7 +200,7 @@ describe('payroll GET with advances', () => {
     expect(l.advanceInr).toBe(926);
     expect(l.advanceCarriedInr).toBe(2074);
     expect(l.netPayInr).toBe(0);
-    expect(l.advances).toEqual([{ id: 'a1', given_on: '2026-08-05', amount_inr: 3000, note: 'UPI', locked: false }]);
+    expect(l.advances).toEqual([{ id: 'a1', given_on: '2026-08-15', amount_inr: 3000, note: 'UPI', locked: false }]);
     expect(l.advanceCarriedFromEarlierInr).toBe(0);
   });
 
@@ -213,8 +213,8 @@ describe('payroll GET with advances', () => {
     expect(l.netPayInr).toBe(226);
   });
 
-  it('ignores an advance dated after the month', async () => {
-    state.advances = [adv({ given_on: '2026-09-02' })];
+  it('ignores an advance dated after the payday cutoff (10th of next month)', async () => {
+    state.advances = [adv({ given_on: '2026-09-11' })];
     const l = await ravi(await getMonth());
     expect(l.advanceOutstandingInr).toBe(0);
     expect(l.netPayInr).toBe(926);
@@ -265,7 +265,7 @@ describe('payroll GET with advances', () => {
       { run_id: 'run-1', user_id: 'staff-1', net_pay_inr: 926, deductions_inr: 0, cash_shortage_inr: 0, detail: {} },
     ];
     state.advances = [
-      adv({ id: 'old', given_on: '2026-08-10', created_at: '2026-08-10T06:00:00Z' }),
+      adv({ id: 'old', given_on: '2026-08-12', created_at: '2026-08-12T06:00:00Z' }),
       adv({ id: 'late', given_on: '2026-08-28', created_at: '2026-09-02T06:00:00Z' }),
     ];
     const l = await ravi(await getMonth());

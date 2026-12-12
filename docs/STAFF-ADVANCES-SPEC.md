@@ -23,6 +23,14 @@ If the advances come to more than they earned that month, the month pays **₹0*
 and the rest comes off the **next month on its own**. Nothing is lost and nothing
 is taken twice. The payslip email shows the advance as its own line.
 
+## Payday cutoff (owner, 2026-12-12)
+
+Salary goes out on the **10th of the next month**, so a month's payroll takes off
+every advance given **up to and including that 10th**. November's payroll covers
+advances dated **11 November – 10 December**; one given on 11 December or later
+comes off December. (Replaces the calendar-month rule below wherever it says
+"this month's advances".)
+
 ## Decisions (owner, 2026-11-24)
 
 | Topic | Decision |

@@ -221,7 +221,7 @@ describe('advances route — DELETE', () => {
       'This advance was already counted in a finalized month. Reverse that month first.',
     );
     expect(state.updated).toBeNull();
-    expect(state.lockFilter).toMatchObject({ user_id: UID, status: 'finalized', 'period_end>=': '2026-11-08' });
+    expect(state.lockFilter).toMatchObject({ user_id: UID, status: 'finalized', 'period_end>=': '2026-10-01' });
   });
 
   it('allows removing an advance added AFTER the month was finalized', async () => {
@@ -232,8 +232,8 @@ describe('advances route — DELETE', () => {
     expect((await DELETE(req('DELETE', { id: AID }))).status).toBe(200);
   });
 
-  it('allows removing an advance dated after the finalized period', async () => {
-    state.advance = { id: AID, user_id: UID, given_on: '2026-12-03', created_at: '2026-11-01T00:00:00Z', removed_at: null };
+  it('allows removing an advance dated after the finalized period’s payday cutoff', async () => {
+    state.advance = { id: AID, user_id: UID, given_on: '2026-12-11', created_at: '2026-11-01T00:00:00Z', removed_at: null };
     state.finalizedRuns = [
       { id: 'run-1', user_id: UID, period_end: '2026-11-30', finalized_at: '2026-12-01T00:00:00Z' },
     ];

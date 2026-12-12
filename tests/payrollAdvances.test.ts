@@ -40,8 +40,8 @@ describe('outstandingAdvanceInr', () => {
     expect(outstandingAdvanceInr({ userId: 'u1', monthEnd: '2026-11-30', advances, taken: [] })).toBe(5000);
   });
 
-  it('ignores an advance dated after the month', () => {
-    const advances = [adv(), adv({ amount_inr: 900, given_on: '2026-12-01' })];
+  it('ignores an advance dated after the payday cutoff (10th of next month)', () => {
+    const advances = [adv(), adv({ amount_inr: 900, given_on: '2026-12-11' })];
     expect(outstandingAdvanceInr({ userId: 'u1', monthEnd: '2026-11-30', advances, taken: [] })).toBe(3000);
   });
 
@@ -230,13 +230,40 @@ describe('isAdvanceCounted (lock rule)', () => {
   it('is not locked when created after the finalize', () => {
     expect(isAdvanceCounted({ ...a, given_on: '2026-11-28', created_at: '2026-12-02T00:00:00Z' }, [run])).toBe(false);
   });
-  it('is not locked when dated after the period end', () => {
-    expect(isAdvanceCounted({ ...a, given_on: '2026-12-02' }, [run])).toBe(false);
+  it('is locked when dated before the payday cutoff (10th of next month)', () => {
+    expect(isAdvanceCounted({ ...a, given_on: '2026-12-02' }, [run])).toBe(true);
+  });
+  it('is not locked when dated after the payday cutoff', () => {
+    expect(isAdvanceCounted({ ...a, given_on: '2026-12-11' }, [run])).toBe(false);
   });
   it('is not locked with no finalized run (a reversed run is simply not passed)', () => {
     expect(isAdvanceCounted(a, [])).toBe(false);
   });
   it('ignores another person’s run', () => {
     expect(isAdvanceCounted(a, [{ ...run, user_id: 'u2' }])).toBe(false);
+  });
+});
+
+import { advanceCutoff, advanceWindow } from '@/lib/payroll/advances';
+
+describe('payday cutoff (salary goes out on the 10th)', () => {
+  it('cuts off on the 10th of the next month, across a year end', () => {
+    expect(advanceCutoff('2026-11-30')).toBe('2026-12-10');
+    expect(advanceCutoff('2026-12-31')).toBe('2027-01-10');
+  });
+  it('gives non-overlapping windows from the 11th to the next 10th', () => {
+    expect(advanceWindow({ from: '2026-11-01', to: '2026-11-30' })).toEqual({ from: '2026-11-11', to: '2026-12-10' });
+    expect(advanceWindow({ from: '2026-12-01', to: '2026-12-31' })).toEqual({ from: '2026-12-11', to: '2027-01-10' });
+  });
+  it('an advance on 2 December comes off November', () => {
+    const advances = [{ user_id: 'u1', amount_inr: 5000, given_on: '2026-12-02' }];
+    expect(outstandingAdvanceInr({ userId: 'u1', monthEnd: '2026-11-30', advances, taken: [] })).toBe(5000);
+    expect(outstandingAdvanceInr({ userId: 'u1', monthEnd: '2026-10-31', advances, taken: [] })).toBe(0);
+    expect(advancesInMonthInr('u1', advanceWindow({ from: '2026-11-01', to: '2026-11-30' }), advances)).toBe(5000);
+  });
+  it('an advance on 11 December waits for December', () => {
+    const advances = [{ user_id: 'u1', amount_inr: 5000, given_on: '2026-12-11' }];
+    expect(outstandingAdvanceInr({ userId: 'u1', monthEnd: '2026-11-30', advances, taken: [] })).toBe(0);
+    expect(outstandingAdvanceInr({ userId: 'u1', monthEnd: '2026-12-31', advances, taken: [] })).toBe(5000);
   });
 });
