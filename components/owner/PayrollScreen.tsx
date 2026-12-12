@@ -743,7 +743,7 @@ function AdvancesBox({
         </p>
       ) : null}
       {line.advances.length === 0 ? (
-        <p className="mt-1 text-sm text-muted">No advances dated this month.</p>
+        <p className="mt-1 text-sm text-muted">No advances for this month (11th of this month to 10th of next, when salary is paid).</p>
       ) : (
         <ul className="mt-2 space-y-1">
           {line.advances.map((a) => (

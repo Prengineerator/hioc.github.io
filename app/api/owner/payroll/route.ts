@@ -10,7 +10,14 @@ import {
   DEFAULT_PAID_LEAVES_PER_MONTH,
   type PayrollDayInput,
 } from '@/lib/payroll/compute';
-import { outstandingAdvanceInr, advancesInMonthInr, isAdvanceCounted, type TakenFact } from '@/lib/payroll/advances';
+import {
+  outstandingAdvanceInr,
+  advancesInMonthInr,
+  isAdvanceCounted,
+  advanceWindow,
+  advanceCutoff,
+  type TakenFact,
+} from '@/lib/payroll/advances';
 import { fetchAll, type PageResult } from '@/lib/reports/reconcileServer';
 import { sendPayslipsForRun } from '@/lib/payroll/payslipEmail';
 import { getStaffDisplayNames } from '@/lib/staff/displayName';
@@ -220,8 +227,10 @@ function advanceViewFor(
   ctx: AdvanceContext,
   outstanding: number,
 ) {
+  // Advances belong to the payroll month whose payday (10th of the next month) they fall before.
+  const window = advanceWindow(bounds);
   const mine = ctx.advances
-    .filter((a) => a.user_id === userId && !a.removed_at && a.given_on >= bounds.from && a.given_on <= bounds.to)
+    .filter((a) => a.user_id === userId && !a.removed_at && a.given_on >= window.from && a.given_on <= window.to)
     .sort((a, b) => a.given_on.localeCompare(b.given_on) || a.id.localeCompare(b.id));
   return {
     advances: mine.map((a) => ({
@@ -231,7 +240,7 @@ function advanceViewFor(
       note: a.note ?? '',
       locked: isAdvanceCounted(a, ctx.finalizedRuns),
     })),
-    advanceCarriedFromEarlierInr: Math.max(0, outstanding - advancesInMonthInr(userId, bounds, ctx.advances)),
+    advanceCarriedFromEarlierInr: Math.max(0, outstanding - advancesInMonthInr(userId, window, ctx.advances)),
   };
 }
 
@@ -730,7 +739,7 @@ export async function POST(request: Request) {
     line,
     adjustment?.reason ?? '',
     computed.advanceCtx.advances
-      .filter((a) => a.user_id === userId && a.given_on <= bounds.to)
+      .filter((a) => a.user_id === userId && a.given_on <= advanceCutoff(bounds.to))
       .map((a) => a.id),
   );
   const { error: lineErr } = await admin.from('payroll_run_lines').insert([row]);
