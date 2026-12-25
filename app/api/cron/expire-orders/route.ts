@@ -5,6 +5,7 @@ import { reverseForOrder } from '@/lib/loyalty/ledger';
 import { broadcastOrderEvent } from '@/lib/realtime/broadcast';
 import { fetchOrderPaymentAttempts } from '@/lib/payments/gateway';
 import { captureGatewayPayment } from '@/lib/payments/reconcile';
+import { closePaidOrdersLeftOpen } from '@/lib/orders/overnightClose';
 import { expireStaleShopOrders, sweepDeliveredShopOrders } from '@/lib/shop/lifecycle';
 
 export const dynamic = 'force-dynamic';
@@ -67,6 +68,8 @@ async function reconcileWithGateway(
 // 4 times a day, including 00:00 IST, it is also the spec's nightly sweep. The
 // shop pass is isolated (a failure never fails the café pass) and runs
 // regardless of flags.shop, for money safety.
+// Last, after the shop passes, it closes paid orders staff left open from a past
+// day (lib/orders/overnightClose.ts, docs/OVERNIGHT-CLOSE-SPEC.md), isolated too.
 // Protected by CRON_SECRET (Bearer). Fails CLOSED: if CRON_SECRET is unset the
 // endpoint is disabled (401), so it can never be triggered publicly.
 async function handle(request: Request) {
@@ -139,7 +142,14 @@ async function handle(request: Request) {
     console.error('expire-orders: shop delivery sweep failed', e);
   }
 
-  return NextResponse.json({ expired, recovered, shop, shop_delivery: shopDelivery });
+  let autoCompleted = 0;
+  try {
+    autoCompleted = (await closePaidOrdersLeftOpen(admin, new Date())).completed;
+  } catch (e) {
+    console.error('expire-orders: overnight close failed', e);
+  }
+
+  return NextResponse.json({ expired, recovered, shop, shop_delivery: shopDelivery, auto_completed: autoCompleted });
 }
 
 // GET — Vercel's daily backstop cron (vercel.json) and manual triggering
