@@ -191,7 +191,9 @@ describe('getBeaniesStatement (balance, rupee value, FIFO expiry)', () => {
 
 describe('sendBeaniesUpdateNotification', () => {
   it('sends hioc_beanies_update_1 with the six values to the verified profile phone, never the order phone', async () => {
-    const r = await send();
+    // Before the fixture credit expires: a past expiry reads as today's date.
+    vi.useFakeTimers({ now: new Date('2026-11-27T10:00:00Z'), toFake: ['Date'] });
+    const r = await send().finally(() => vi.useRealTimers());
     expect(r.sent).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const payload = JSON.parse(fetchMock.mock.calls[0][1].body as string);
