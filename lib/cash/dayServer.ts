@@ -184,6 +184,9 @@ export interface DayActivity {
   onlineInr: number;
   swiggyDineoutInr: number;
   zomatoDistrictInr: number;
+  /** Given back on UPI / card in the window (not inside upiInr / cardInr). */
+  upiRefundedInr: number;
+  cardRefundedInr: number;
   /** Categorised expenses in the window — already inside flows.cashOutInr. */
   expensesInr: number;
   expectedInr: number;
@@ -217,6 +220,8 @@ export async function dayActivity(
     onlineInr: activity.onlineInr,
     swiggyDineoutInr: activity.swiggyDineoutInr,
     zomatoDistrictInr: activity.zomatoDistrictInr,
+    upiRefundedInr: activity.upiRefundedInr,
+    cardRefundedInr: activity.cardRefundedInr,
     expensesInr: activity.expensesInr,
     expectedInr: expectedCashInr(
       openingTotalInr,
@@ -258,6 +263,36 @@ export async function unpaidOrdersSince(admin: Admin, openedAtIso: string, until
   return owing.length === 0
     ? unpaid
     : [...unpaid, ...owing].sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+
+/**
+ * Bills lowered after payment whose money has not been recorded as given back.
+ * If a customer already has the cash, the drawer reads short until it is.
+ * Best-effort, like balancesOwedSince: a failure never stops the close.
+ */
+export async function pendingGiveBacks(
+  admin: Admin,
+  openedAtIso: string,
+  untilIso?: string,
+): Promise<{ order_number: number; amount_inr: number }[]> {
+  try {
+    let query = admin
+      .from('orders')
+      .select('order_number, balance_due_inr')
+      .eq('payment_status', 'paid')
+      .lt('balance_due_inr', 0)
+      .in('status', LIVE_ORDER_STATUSES)
+      .gte('created_at', openedAtIso);
+    if (untilIso) query = query.lte('created_at', untilIso);
+    const { data, error } = await query.order('created_at', { ascending: true }).limit(200);
+    if (error) return [];
+    return ((data ?? []) as { order_number: number; balance_due_inr: number }[]).map((o) => ({
+      order_number: o.order_number,
+      amount_inr: -o.balance_due_inr,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 /**

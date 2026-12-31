@@ -47,9 +47,12 @@ back**, and on **Settle** next to the unpaid bills:
   - **Let it go…** — the customer left without paying the difference. Recorded
     as a settlement discount with a reason (a manager for more than ₹50, as for
     any short settle).
-- **Give back ₹105** — choose which tender it goes back on (you can't hand back
-  more cash than was paid in cash). Recorded as a counter refund, so the drawer
-  expects that much less cash. Needs the **Refund** permission (manager by
+- **Give back ₹105** — opens by itself when an item comes off a paid bill, and
+  asks **how the money is going back**: **Cash from the drawer** (even for a UPI
+  or card bill) or on the payment it came from. Nothing is preselected on a bill
+  with UPI or card on it. **Later** leaves it on Settle; the day-close screen
+  lists what is still to give back. Recorded as a counter refund on the way it
+  really went back, so the drawer expects less cash only when cash was given. Needs the **Refund** permission (manager by
   default). The bill stays **Paid**.
 
 When the balance is settled, the dialog stays open with **Print updated bill**

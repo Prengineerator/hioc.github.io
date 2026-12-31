@@ -289,6 +289,7 @@ describe('GET /api/cash-days — the open day', () => {
       cash_in_inr: 100,
       cash_out_inr: 300,
       upi_inr: 630, // 280 split part + 350
+      upi_refunds_inr: 70, // shown beside it: 630 received, 560 kept
       card_inr: 120,
       expected_cash_inr: 1500 + 600 - 50 + 100 - 300,
     });

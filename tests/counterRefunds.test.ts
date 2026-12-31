@@ -139,3 +139,33 @@ describe('totalRefundedInr', () => {
     expect(totalRefundedInr([])).toBe(0);
   });
 });
+
+describe('cash back on a bill paid another way (cashForAnyTender)', () => {
+  const upi: TenderPart[] = [{ method: 'upi', amount_inr: 378 }];
+  const cashOk = { cashForAnyTender: true };
+
+  it('allows drawer cash for a UPI bill, up to what is refundable on the bill', () => {
+    const b = tenderBalances(upi, []);
+    expect(validateCounterRefund(b, 'cash', 94, cashOk)).toEqual({ ok: true, method: 'cash', amountInr: 94 });
+    expect(validateCounterRefund(b, 'cash', 379, cashOk).ok).toBe(false);
+  });
+
+  it('is off unless asked for, and never inferred', () => {
+    const b = tenderBalances(upi, []);
+    expect(validateCounterRefund(b, 'cash', 94).ok).toBe(false);
+    expect(validateCounterRefund(b, undefined, 94, cashOk)).toMatchObject({ ok: true, method: 'upi' });
+  });
+
+  it('cash already handed back comes off what UPI can still return', () => {
+    const b = tenderBalances(upi, [{ method: 'cash', amount_inr: 94 }]);
+    expect(b[0].refundable_inr).toBe(284);
+    expect(validateCounterRefund(b, 'upi', 285).ok).toBe(false);
+    expect(validateCounterRefund(b, 'cash', 285, cashOk).ok).toBe(false);
+    expect(validateCounterRefund(b, 'cash', 284, cashOk).ok).toBe(true);
+  });
+
+  it('never pays a gateway payment back from the drawer', () => {
+    const b = tenderBalances([{ method: 'online', amount_inr: 300 }], []);
+    expect(validateCounterRefund(b, 'cash', 100, cashOk).ok).toBe(false);
+  });
+});

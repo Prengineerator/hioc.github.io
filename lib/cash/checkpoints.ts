@@ -123,6 +123,9 @@ export interface CashActivity {
   /** Paid inside the dining apps — the platform owes it to the café, not the drawer. */
   swiggyDineoutInr: number;
   zomatoDistrictInr: number;
+  /** Given back on UPI / card in the window. upiInr and cardInr stay what was RECEIVED. */
+  upiRefundedInr: number;
+  cardRefundedInr: number;
   /**
    * Of flows.cashOutInr, the part that was a categorised EXPENSE punched at the
    * counter (supabase/2026-10-cash-expenses.sql). Information only — it is
@@ -268,9 +271,12 @@ export async function cashActivityBetween(
   if (refundsError) {
     throw new Error(`cashFlowsBetween: refunds query failed: ${refundsError.message}`);
   }
-  const cashRefundedInr = ((refundRows ?? []) as { amount_inr: number | null; method?: string | null }[])
-    .filter((r) => !r.method || r.method === 'cash')
-    .reduce((sum, r) => sum + (r.amount_inr ?? 0), 0);
+  const refundRowsTyped = (refundRows ?? []) as { amount_inr: number | null; method?: string | null }[];
+  const refundedOn = (match: (method: string | null | undefined) => boolean) =>
+    refundRowsTyped.filter((r) => match(r.method)).reduce((sum, r) => sum + (r.amount_inr ?? 0), 0);
+  const cashRefundedInr = refundedOn((m) => !m || m === 'cash');
+  const upiRefundedInr = refundedOn((m) => m === 'upi');
+  const cardRefundedInr = refundedOn((m) => m === 'card');
 
   // 4. Manual cash-in / cash-out entries. NEW table (this migration) — treat
   //    it not existing yet as "no movements" rather than failing the count.
@@ -321,6 +327,8 @@ export async function cashActivityBetween(
     onlineInr,
     swiggyDineoutInr,
     zomatoDistrictInr,
+    upiRefundedInr,
+    cardRefundedInr,
     expensesInr,
   };
 }

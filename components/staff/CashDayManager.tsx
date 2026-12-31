@@ -46,6 +46,9 @@ interface OpenSummary {
   expenses_inr?: number;
   upi_inr: number;
   card_inr: number;
+  // Given back on UPI / card, not inside upi_inr / card_inr. Absent from an older server.
+  upi_refunds_inr?: number;
+  card_refunds_inr?: number;
   online_inr: number;
   // Optional: absent from a server that predates the dining-app tenders.
   swiggy_dineout_inr?: number;
@@ -66,6 +69,11 @@ interface UnpaidInfo {
   orders: { id: string; order_number: number; total_inr: number; created_at: string }[];
 }
 
+interface GiveBack {
+  order_number: number;
+  amount_inr: number;
+}
+
 interface FloatLeft {
   denoms: CashDenoms;
   total_inr: number;
@@ -84,6 +92,7 @@ interface CashDayData {
   openSummary: OpenSummary | null;
   cashSales: CashSaleRow[];
   unpaid: UnpaidInfo;
+  giveBacks: GiveBack[];
   floatLeft: FloatLeft | null;
   reopenableDay: ReopenableDay | null;
   canOverrideUnpaid: boolean;
@@ -99,6 +108,7 @@ const EMPTY_DATA: CashDayData = {
   openSummary: null,
   cashSales: [],
   unpaid: { count: 0, orders: [] },
+  giveBacks: [],
   floatLeft: null,
   reopenableDay: null,
   canOverrideUnpaid: false,
@@ -139,6 +149,7 @@ export function CashDayManager({ onDayChange }: { onDayChange?: () => void } = {
         openSummary: d.open_summary ?? null,
         cashSales: d.cash_sales ?? [],
         unpaid: d.unpaid ?? EMPTY_DATA.unpaid,
+        giveBacks: d.give_backs ?? [],
         floatLeft: d.float_left ?? null,
         reopenableDay: d.reopenable_day ?? null,
         canOverrideUnpaid: Boolean(d.can_override_unpaid),
@@ -345,6 +356,7 @@ export function CashDayManager({ onDayChange }: { onDayChange?: () => void } = {
             openDay={openDay}
             summary={data.openSummary}
             unpaid={data.unpaid}
+            giveBacks={data.giveBacks}
             canOverrideUnpaid={data.canOverrideUnpaid}
             busy={busy}
             onClose={closeTheDay}
@@ -572,7 +584,14 @@ function DaySummary({
       ) : null}
 
       <p className="mt-3 text-xs text-muted">
-        Received this shift, not in the drawer: UPI {inr(summary.upi_inr)} · Card {inr(summary.card_inr)}
+        Received this shift, not in the drawer: UPI {inr(summary.upi_inr)}
+        {summary.upi_refunds_inr
+          ? ` − ${inr(summary.upi_refunds_inr)} given back = ${inr(summary.upi_inr - summary.upi_refunds_inr)}`
+          : ''}{' '}
+        · Card {inr(summary.card_inr)}
+        {summary.card_refunds_inr
+          ? ` − ${inr(summary.card_refunds_inr)} given back = ${inr(summary.card_inr - summary.card_refunds_inr)}`
+          : ''}
         {summary.online_inr > 0 ? ` · App paid ${inr(summary.online_inr)}` : ''}
         {summary.swiggy_dineout_inr ? ` · Swiggy Dineout ${inr(summary.swiggy_dineout_inr)}` : ''}
         {summary.zomato_district_inr ? ` · Zomato District ${inr(summary.zomato_district_inr)}` : ''}
@@ -587,6 +606,7 @@ function CloseForm({
   openDay,
   summary,
   unpaid,
+  giveBacks,
   canOverrideUnpaid,
   busy,
   onClose,
@@ -594,6 +614,7 @@ function CloseForm({
   openDay: CashDay;
   summary: OpenSummary;
   unpaid: UnpaidInfo;
+  giveBacks: GiveBack[];
   canOverrideUnpaid: boolean;
   busy: boolean;
   onClose: (payload: Record<string, unknown>) => Promise<boolean>;
@@ -660,6 +681,22 @@ function CloseForm({
   return (
     <section className="mt-6">
       <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-charcoal">1. Count the drawer to close</h2>
+
+      {giveBacks.length > 0 ? (
+        <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p className="font-bold">
+            {inr(giveBacks.reduce((sum, g) => sum + g.amount_inr, 0))} still to give back
+          </p>
+          <p className="mt-0.5">
+            {giveBacks
+              .slice(0, 5)
+              .map((g) => `#${formatOrderNumber(g.order_number)} (${inr(g.amount_inr)})`)
+              .join(', ')}
+            {giveBacks.length > 5 ? ` and ${giveBacks.length - 5} more` : ''}. If the customer already has the money,
+            record it on Settle first, or the drawer will read short.
+          </p>
+        </div>
+      ) : null}
 
       {unpaid.count > 0 ? (
         <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">

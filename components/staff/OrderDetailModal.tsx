@@ -390,7 +390,10 @@ export function OrderDetailModal({
         const list = d.tenders ?? [];
         setTenders(list);
         // Preselect when there's no ambiguity, so the common case stays one tap.
-        if (list.length === 1) setRefundMethod(list[0].method);
+        // Not for UPI or card: the money may be handed back in cash, and the
+        // drawer is only right if the staffer says which.
+        const only = list.length === 1 ? list[0].method : '';
+        if (only === 'cash' || only === 'online') setRefundMethod(only);
       })
       .catch(() => {});
     return () => {
@@ -398,6 +401,12 @@ export function OrderDetailModal({
     };
   }, [mode, order.id]);
 
+  // The ways this refund can go back: what the bill was paid on, plus drawer
+  // cash. A gateway payment goes back through the gateway only.
+  const refundOptions =
+    tenders.length === 0 || order.payment_method === 'online' || tenders.some((t) => t.method === 'cash')
+      ? tenders
+      : [{ method: 'cash', amount_inr: tenders.reduce((sum, t) => sum + t.amount_inr, 0) }, ...tenders];
   const doRefund = async () => {
     if (!onRefund || refundAmount <= 0 || !refundReason.trim()) return;
     setRefundSubmitting(true);
@@ -743,13 +752,13 @@ export function OrderDetailModal({
                 : 'Records a refund given at the counter. Cash comes out of the drawer; UPI and card are reversed on the terminal.'}
             </p>
 
-            {/* REF-1: a split order must be told WHICH tender to refund — you
-                can't hand back more cash than the customer paid in cash. */}
-            {tenders.length > 1 ? (
+            {/* REF-1: say HOW the money goes back. Cash from the drawer is always
+                offered, even for a UPI or card bill (not a gateway payment). */}
+            {refundOptions.length > 1 ? (
               <>
-                <label className="mt-3 block text-xs font-bold text-charcoal">Refund on</label>
+                <label className="mt-3 block text-xs font-bold text-charcoal">How are you giving it back?</label>
                 <div className="mt-1 flex flex-wrap gap-2">
-                  {tenders.map((t) => (
+                  {refundOptions.map((t) => (
                     <button
                       key={t.method}
                       type="button"
@@ -764,7 +773,7 @@ export function OrderDetailModal({
                           : 'border-line text-charcoal hover:border-tan')
                       }
                     >
-                      {PAYMENT_METHOD_LABEL[t.method] ?? t.method} · ₹{t.amount_inr}
+                      {t.method === 'cash' ? 'Cash from the drawer' : `${PAYMENT_METHOD_LABEL[t.method] ?? t.method} · ₹${t.amount_inr}`}
                     </button>
                   ))}
                 </div>
@@ -796,7 +805,12 @@ export function OrderDetailModal({
             <div className="mt-3 flex gap-2">
               <button
                 onClick={doRefund}
-                disabled={refundSubmitting || refundAmount <= 0 || !refundReason.trim()}
+                disabled={
+                  refundSubmitting ||
+                  refundAmount <= 0 ||
+                  !refundReason.trim() ||
+                  (refundOptions.length > 1 && !refundMethod)
+                }
                 className="flex-1 rounded-md bg-red-600 py-2 font-bold text-white hover:bg-red-700 disabled:opacity-50"
               >
                 {refundSubmitting ? 'Refunding…' : `Refund ₹${refundAmount}`}

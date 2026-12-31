@@ -35,6 +35,11 @@ export function hasBalanceToSettle(
   return hasOpenBalance(order);
 }
 
+/** A paid bill lowered after payment: the café still owes the customer the difference. */
+export function owesCustomer(order: Pick<Order, 'status' | 'payment_status' | 'balance_due_inr'>): boolean {
+  return hasOpenBalance(order) && (order.balance_due_inr ?? 0) < 0;
+}
+
 /**
  * A paid bill whose tenders may be recorded again (cash → UPI…). Not an
  * online payment (the gateway owns it), not once anything was refunded

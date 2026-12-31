@@ -8,6 +8,13 @@
 // and reversing ₹280 on UPI are different physical acts with different limits —
 // you cannot return more cash than the customer actually paid in cash — so the
 // staffer names the tender and the balance is enforced per tender.
+//
+// CASH FOR A UPI / CARD / DINING-APP BILL (owner request, 2026-12-31): a refund's
+// `method` is HOW THE MONEY WENT BACK, not how the bill was paid. Handing drawer
+// cash to a customer who paid by UPI is allowed when the staffer says so
+// (`cashForAnyTender`), up to what is still refundable on the whole bill. Before
+// this the counter could only record it as UPI, and the drawer read short by it.
+// A gateway ('online') payment is never paid back this way.
 
 import { isPaymentMethod, PAYMENT_METHODS } from '@/lib/api/constants';
 import type { PaymentMethod } from '@/lib/types';
@@ -62,7 +69,7 @@ export function tenderBalances(parts: TenderPart[], priorRefunds: PriorRefund[])
     refunded.set(largest, (refunded.get(largest) ?? 0) + unattributed);
   }
 
-  return [...paid.entries()].map(([method, paidInr]) => {
+  const balances = [...paid.entries()].map(([method, paidInr]) => {
     const refundedInr = refunded.get(method) ?? 0;
     return {
       method,
@@ -73,6 +80,24 @@ export function tenderBalances(parts: TenderPart[], priorRefunds: PriorRefund[])
       refundable_inr: Math.max(0, paidInr - refundedInr),
     };
   });
+
+  // Cash handed back beyond what came in as cash was returned FOR another
+  // tender: take it off what that tender can still return (largest first), or
+  // the same money could be given back twice.
+  let carried = Math.max(0, (refunded.get('cash') ?? 0) - (paid.get('cash') ?? 0));
+  for (const b of [...balances].sort((x, y) => y.refundable_inr - x.refundable_inr)) {
+    if (carried <= 0) break;
+    if (b.method === 'cash' || b.method === 'online') continue;
+    const taken = Math.min(carried, b.refundable_inr);
+    b.refundable_inr -= taken;
+    carried -= taken;
+  }
+  return balances;
+}
+
+/** The most that can go back as drawer cash, whatever the bill was paid on (gateway payments excepted). */
+export function cashPayoutLimitInr(balances: TenderBalance[]): number {
+  return balances.filter((b) => b.method !== 'online').reduce((sum, b) => sum + b.refundable_inr, 0);
 }
 
 export type RefundValidation =
@@ -84,11 +109,15 @@ export type RefundValidation =
  * `requestedMethod` may be omitted when the order has exactly one tender.
  * `requestedAmount` may be omitted to mean "everything still refundable on that
  * tender".
+ *
+ * `cashForAnyTender`: an explicitly requested 'cash' may cover money that was
+ * paid on another tender. Never inferred; the staffer has to say cash.
  */
 export function validateCounterRefund(
   balances: TenderBalance[],
   requestedMethod: unknown,
   requestedAmount: unknown,
+  options: { cashForAnyTender?: boolean } = {},
 ): RefundValidation {
   const withBalance = balances.filter((b) => b.refundable_inr > 0);
   if (withBalance.length === 0) {
@@ -113,15 +142,18 @@ export function validateCounterRefund(
     method = requestedMethod;
   }
 
-  const balance = balances.find((b) => b.method === method);
-  if (!balance || balance.refundable_inr <= 0) {
+  const refundableInr =
+    method === 'cash' && options.cashForAnyTender
+      ? cashPayoutLimitInr(balances)
+      : (balances.find((b) => b.method === method)?.refundable_inr ?? 0);
+  if (refundableInr <= 0) {
     return {
       ok: false,
       error: `Nothing left to refund on ${method} for this order.`,
     };
   }
 
-  let amountInr = balance.refundable_inr;
+  let amountInr = refundableInr;
   if (requestedAmount !== undefined && requestedAmount !== null) {
     if (
       typeof requestedAmount !== 'number' ||
@@ -133,11 +165,11 @@ export function validateCounterRefund(
     amountInr = requestedAmount;
   }
 
-  if (amountInr > balance.refundable_inr) {
-    // The hard rule: you cannot hand back more cash than came in as cash.
+  if (amountInr > refundableInr) {
+    // The hard rule: never more than is still refundable.
     return {
       ok: false,
-      error: `Only ₹${balance.refundable_inr} is refundable on ${method} for this order.`,
+      error: `Only ₹${refundableInr} is refundable on ${method} for this order.`,
     };
   }
 

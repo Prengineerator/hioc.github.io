@@ -20,7 +20,7 @@ import { usePrintDock } from '@/components/staff/PrintDock';
 import { SettlePaymentDialog, type SettleIntent } from '@/components/staff/SettlePaymentDialog';
 import { SettleBalanceDialog } from '@/components/staff/SettleBalanceDialog';
 import { SettleOrderSheet } from '@/components/staff/SettleOrderSheet';
-import { hasBalanceToSettle, isSettleable } from '@/lib/orders/settleList';
+import { hasBalanceToSettle, isSettleable, owesCustomer } from '@/lib/orders/settleList';
 import { describeOrderPayment } from '@/lib/orders/settleList';
 import { acceptPrintPlan, settlePrintPlan } from '@/lib/staff/autoPrint';
 import { useCounterDefaults } from '@/lib/hooks/useCounterDefaults';
@@ -383,7 +383,15 @@ export function OrdersWorkspace({ view }: { view: OrdersView }) {
               : d.error ?? 'Could not void the line.',
           );
         } else {
-          showToast('Line voided — total updated.');
+          const d = (await res.json().catch(() => null)) as { order?: OrderWithItems } | null;
+          const updated = d?.order;
+          if (updated && owesCustomer(updated)) {
+            // The bill was already paid: ask now how the money goes back.
+            closeDetail();
+            setSettlingBalance(updated);
+          } else {
+            showToast('Line voided — total updated.');
+          }
         }
       } catch {
         showToast('Could not void the line — please try again.');
@@ -391,7 +399,7 @@ export function OrdersWorkspace({ view }: { view: OrdersView }) {
         fetchOrders();
       }
     },
-    [fetchOrders],
+    [fetchOrders, closeDetail],
   );
 
   // Manager comp (POS-2) — PATCH /status with a comp payload completes an unpaid
@@ -585,7 +593,12 @@ export function OrdersWorkspace({ view }: { view: OrdersView }) {
           // and its refusal shows in the sheet. Add items has its own checks.
           canEdit
           canAddItems
-          onClose={() => setEditing(null)}
+          onClose={() => {
+            const edited = editing;
+            setEditing(null);
+            // Items came off a paid bill: ask how the money goes back.
+            if (owesCustomer(edited)) setSettlingBalance(edited);
+          }}
           onUpdated={(updated) => {
             setEditing(updated);
             const balance = updated.balance_due_inr ?? 0;

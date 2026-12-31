@@ -287,16 +287,29 @@ describe('give back — the café returns what it owes', () => {
     expect(opsOn('refunds', 'insert')).toHaveLength(0);
   });
 
-  it('asks which tender on a split, and never more than that tender took', async () => {
+  it('asks how on a split; UPI never returns more than UPI took, cash may cover the rest', async () => {
     state.parts = [
-      { method: 'cash', amount_inr: 60 },
-      { method: 'upi', amount_inr: 440 },
+      { method: 'cash', amount_inr: 440 },
+      { method: 'upi', amount_inr: 60 },
     ];
     expect((await POST(req({ action: 'give_back', amount_inr: 105 }), params)).status).toBe(400);
-    const tooMuchCash = await POST(req({ action: 'give_back', amount_inr: 105, method: 'cash' }), params);
-    expect(tooMuchCash.status).toBe(400);
-    await expect(tooMuchCash.json()).resolves.toMatchObject({ error: expect.stringContaining('₹60') });
-    expect((await POST(req({ action: 'give_back', amount_inr: 105, method: 'upi' }), params)).status).toBe(200);
+    const tooMuchUpi = await POST(req({ action: 'give_back', amount_inr: 105, method: 'upi' }), params);
+    expect(tooMuchUpi.status).toBe(400);
+    await expect(tooMuchUpi.json()).resolves.toMatchObject({ error: expect.stringContaining('₹60') });
+    expect((await POST(req({ action: 'give_back', amount_inr: 105, method: 'cash' }), params)).status).toBe(200);
+  });
+
+  it('a UPI bill: refuses to guess, and records drawer cash as cash (₹378 paid, ₹94 back)', async () => {
+    state.order = owing({ payment_method: 'upi', total_inr: 284, subtotal_inr: 270, balance_due_inr: -94 });
+    state.parts = [{ method: 'upi', amount_inr: 378 }];
+    const unsaid = await POST(req({ action: 'give_back', amount_inr: 94 }), params);
+    expect(unsaid.status).toBe(400);
+    expect(opsOn('refunds', 'insert')).toHaveLength(0);
+
+    const res = await POST(req({ action: 'give_back', amount_inr: 94, method: 'cash' }), params);
+    expect(res.status).toBe(200);
+    expect(opsOn('refunds', 'insert')[0].payload).toMatchObject({ amount_inr: 94, method: 'cash', status: 'processed' });
+    expect(auditRow()).toMatchObject({ payload: { method: 'cash', paid_on: ['upi'] } });
   });
 
   it('takes the refund back out when it loses the race', async () => {
