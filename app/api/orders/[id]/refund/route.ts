@@ -337,7 +337,9 @@ async function counterRefund(
   const prior = (priorRows ?? []) as PriorRefund[];
 
   const balances = tenderBalances(parts, prior);
-  const validated = validateCounterRefund(balances, body?.method, body?.amount_inr);
+  // An explicit 'cash' may pay back a UPI/card bill from the drawer; the refund
+  // is then recorded as cash, so the drawer expects it (lib/orders/refunds.ts).
+  const validated = validateCounterRefund(balances, body?.method, body?.amount_inr, { cashForAnyTender: true });
   if (!validated.ok) {
     // A "nothing left" is a state conflict; a bad method/amount is a bad request.
     const status = /already been fully refunded|Nothing left/i.test(validated.error) ? 409 : 400;

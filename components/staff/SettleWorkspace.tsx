@@ -29,7 +29,7 @@ import { SettlePaymentDialog, type SettleIntent } from '@/components/staff/Settl
 import { SettleBalanceDialog } from '@/components/staff/SettleBalanceDialog';
 import { Spinner } from '@/components/ui/Spinner';
 import { useCounterDefaults } from '@/lib/hooks/useCounterDefaults';
-import { describeOrderPayment, groupForSettle, hasBalanceToSettle, isSettleable } from '@/lib/orders/settleList';
+import { describeOrderPayment, groupForSettle, hasBalanceToSettle, isSettleable, owesCustomer } from '@/lib/orders/settleList';
 import { balanceOf } from '@/lib/orders/paidChange';
 import { STATUS_LABELS } from '@/lib/orders/stateMachine';
 import { ORDERS_COALESCE_MS, usePostgresChangesRefresh } from '@/lib/realtime/hooks';
@@ -291,7 +291,11 @@ export function SettleWorkspace({
           order={viewing}
           canEdit={canEdit}
           canAddItems={canAddItems}
-          onClose={() => setViewingId(null)}
+          onClose={() => {
+            setViewingId(null);
+            // Items came off a paid bill: ask how the money goes back.
+            if (owesCustomer(viewing)) setSettlingBalance(viewing);
+          }}
           onUpdated={handleEdited}
           onSettle={(o) => {
             setViewingId(null);

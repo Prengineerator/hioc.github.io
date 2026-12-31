@@ -8,9 +8,9 @@
 //                the balance only. The tenders are added beside the ones the
 //                bill was paid with. "Let it go…" writes it off with a reason
 //                (a manager for more than ₹50, as for a short settle).
-//   balance < 0  "Give back ₹105": choose which tender it goes back on (you
-//                can't hand back more cash than came in as cash), optionally
-//                why. Needs the refund permission — the server says so if not.
+//   balance < 0  "Give back ₹105": ask how the money actually went back: cash
+//                from the drawer (even for a UPI or card bill), or on a tender
+//                the bill was paid with. Optionally why. Needs the refund permission — the server says so if not.
 //
 // Money is never decided here: the balance and what each tender took are the
 // server's, and every rule is re-checked by the route.
@@ -150,10 +150,10 @@ export function SettleBalanceDialog({
         for (const t of d.tenders ?? []) byMethod.set(t.method, (byMethod.get(t.method) ?? 0) + t.amount_inr);
         const list = [...byMethod.entries()].map(([m, amount_inr]) => ({ method: m, amount_inr }));
         setTenders(list);
-        // Preselect when there's no real choice, or cash when it can cover it.
-        const cash = list.find((t) => t.method === 'cash' && t.amount_inr >= owed);
-        if (list.length === 1) setMethod(list[0].method);
-        else if (cash) setMethod('cash');
+        // Preselect only an all-cash bill. With UPI or card on it the staffer
+        // must say how the money went back: a preselected "UPI" on money handed
+        // over in cash leaves the drawer short at day end.
+        if (list.length === 1 && list[0].method === 'cash') setMethod('cash');
       })
       .catch(() => {});
     return () => {
@@ -171,6 +171,10 @@ export function SettleBalanceDialog({
     const how = method === 'cash' ? 'from the drawer' : `on ${PAYMENT_METHOD_LABEL[method] ?? method}`;
     complete(done.order, `#${number} · ${rupees(owed)} given back ${how}`);
   }
+
+  // Cash is always offered, whatever the bill was paid with.
+  const paidCash = tenders.find((t) => t.method === 'cash')?.amount_inr ?? 0;
+  const options = tenders.length === 0 ? [] : [{ method: 'cash', amount_inr: paidCash }, ...tenders.filter((t) => t.method !== 'cash')];
 
   const itemCount = order.items.filter((i) => !i.voided).reduce((n, i) => n + i.quantity, 0);
 
@@ -330,13 +334,14 @@ export function SettleBalanceDialog({
             </div>
           </div>
 
-          <p className="text-xs font-bold text-charcoal">Give it back on</p>
+          <p className="text-xs font-bold text-charcoal">How are you giving it back?</p>
           {tenders.length === 0 ? (
             <p className="text-xs text-muted">Loading how the bill was paid…</p>
           ) : (
             <div className="flex flex-wrap gap-2">
-              {tenders.map((t) => {
-                const short = t.amount_inr < owed;
+              {options.map((t) => {
+                const isCash = t.method === 'cash';
+                const short = !isCash && t.amount_inr < owed;
                 return (
                   <button
                     key={t.method}
@@ -349,7 +354,7 @@ export function SettleBalanceDialog({
                       (method === t.method ? 'border-tan bg-tan-dark text-cream' : 'border-line text-charcoal hover:border-tan')
                     }
                   >
-                    {PAYMENT_METHOD_LABEL[t.method] ?? t.method} · paid {rupees(t.amount_inr)}
+                    {isCash ? 'Cash from the drawer' : `${PAYMENT_METHOD_LABEL[t.method] ?? t.method} · paid ${rupees(t.amount_inr)}`}
                   </button>
                 );
               })}
@@ -357,10 +362,10 @@ export function SettleBalanceDialog({
           )}
           <p className="text-xs text-muted">
             {method === 'cash'
-              ? 'Hand it back from the drawer.'
+              ? `Hand ${rupees(owed)} back from the drawer. Day end will expect that much less cash.`
               : method
-                ? 'Reverse it on the terminal or the app it was paid with.'
-                : 'Choose the tender the money goes back on.'}
+                ? `Only if you are sending ${rupees(owed)} on ${PAYMENT_METHOD_LABEL[method] ?? method}. If you hand over notes, choose cash.`
+                : 'Choose how the customer actually gets the money.'}
           </p>
 
           <label htmlFor="give-back-note" className="text-xs font-bold text-charcoal">
@@ -396,7 +401,7 @@ export function SettleBalanceDialog({
               disabled={submitting}
               className="min-h-[44px] rounded-md border border-line px-4 text-sm font-bold text-charcoal"
             >
-              Cancel
+              Later
             </button>
           </div>
         </div>

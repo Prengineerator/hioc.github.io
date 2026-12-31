@@ -17,6 +17,7 @@ import {
   getOpenDay,
   isMissingColumn,
   markDayAutoEnded,
+  pendingGiveBacks,
   unpaidOrdersSince,
   writeDayAppTotals,
   writeDayExpenses,
@@ -73,6 +74,7 @@ export async function GET() {
     count: 0,
     orders: [],
   };
+  let giveBacks: { order_number: number; amount_inr: number }[] = [];
   const nowIso = new Date().toISOString();
   const overdue = isCashDayOverdue(openDay, Date.parse(nowIso));
   if (openDay) {
@@ -91,6 +93,8 @@ export async function GET() {
         expenses_inr: activity.expensesInr,
         upi_inr: activity.upiInr,
         card_inr: activity.cardInr,
+        upi_refunds_inr: activity.upiRefundedInr,
+        card_refunds_inr: activity.cardRefundedInr,
         online_inr: activity.onlineInr,
         swiggy_dineout_inr: activity.swiggyDineoutInr,
         zomato_district_inr: activity.zomatoDistrictInr,
@@ -105,6 +109,7 @@ export async function GET() {
       }));
       const unpaidOrders = await unpaidOrdersSince(admin, openDay.opened_at, overdue ? untilIso : undefined);
       unpaid = { count: unpaidOrders.length, orders: unpaidOrders.slice(0, 20) };
+      giveBacks = await pendingGiveBacks(admin, openDay.opened_at, overdue ? untilIso : undefined);
     } catch (err) {
       console.error('GET /api/cash-days: could not build the open-day summary', err);
       return errorResponse(500, 'Could not load the day’s cash figures.');
@@ -129,6 +134,8 @@ export async function GET() {
     open_summary: openSummary,
     cash_sales: cashSales,
     unpaid,
+    // Bills lowered after payment, the money not yet recorded as given back.
+    give_backs: giveBacks,
     // What the last close left in the drawer — the open form compares against it.
     float_left: floatLeft
       ? {

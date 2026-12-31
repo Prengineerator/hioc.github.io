@@ -65,8 +65,9 @@ const RACED = 'This bill was changed or settled by someone else — please re-ch
 //        them — so the drawer counts each when it was taken.
 //
 //   { action: 'give_back', amount_inr, method?, reason? }   the café returns
-//        what it owes, on one of the bill's tenders (you can't hand back more
-//        cash than came in as cash). Recorded as a counter refund, which the
+//        what it owes. `method` is how the money actually went back: a tender
+//        the bill was paid on, or drawer cash for any of them. A bill with
+//        anything but cash on it must name it. Recorded as a counter refund, which the
 //        drawer and the reports already read; the bill stays 'paid'. Money
 //        leaving the till: the `refund` permission (manager by default).
 //
@@ -233,7 +234,16 @@ async function giveBack(
     // for what was taken (the bill as it is now, plus what is owed back).
     parts = [{ method: order.payment_method as TenderPart['method'], amount_inr: settledInr(order) }];
   }
-  const validated = validateCounterRefund(tenderBalances(parts, (priorRows ?? []) as PriorRefund[]), body.method, owed);
+  if ((body.method === undefined || body.method === null) && parts.some((p) => p.method !== 'cash')) {
+    // Guessing "UPI" here is what left the drawer short: the staffer must say.
+    return errorResponse(400, 'Choose how the money was given back: cash, or on the payment it came from.');
+  }
+  const validated = validateCounterRefund(
+    tenderBalances(parts, (priorRows ?? []) as PriorRefund[]),
+    body.method,
+    owed,
+    { cashForAnyTender: true },
+  );
   if (!validated.ok) return errorResponse(400, validated.error);
 
   const { data: refundRow, error: refundError } = await admin
@@ -268,6 +278,7 @@ async function giveBack(
     action: 'give_back',
     amount_inr: validated.amountInr,
     method: validated.method,
+    paid_on: [...new Set(parts.map((p) => p.method))],
     reason,
     refund_id: refundId,
   });
